@@ -368,7 +368,7 @@ in `tmp_path` as in `test_close.py`; the per-release changelog test of
       documentation and version change.
       Automatic verification: `uv run pytest -q plugin/tests/test_readme.py plugin/tests/test_release_0_11_0.py plugin/tests/test_release_0_10_1.py plugin/tests/test_english_only.py` `iterations: 1`
 
-- [ ] 9. Project documents — files: `docs/DECISIONS.md` (a 2026-12-09 row: mutations through
+- [x] 9. Project documents — files: `docs/DECISIONS.md` (a 2026-12-09 row: mutations through
       `review_mutate.py` run by the reviewer after the perspectives, `review.testCommand` /
       `review.redExitCodes`, dedicated perspective agents with `maxTurns: 80` and
       `INCOMPLETE`, `Unchecked:` line, fixed budget; supersedes the 2026-10-05 row's "the
@@ -383,7 +383,7 @@ in `tmp_path` as in `test_close.py`; the per-release changelog test of
       roadmap has a ticked 0.11.0 item, the backlog has the three new triggers and the
       review pack no longer names "the next change to the `final-review` skill"), written
       and run red before the documents change.
-      Automatic verification: `uv run pytest -q tests/`
+      Automatic verification: `uv run pytest -q tests/` `iterations: 0`
 
 - [ ] 10. Live eval of the two final-review cases (AC15) — files: `plugin/evals/last-run.json`
       (the receipt `eval.sh` writes; committed with this step). Run after steps 1–9 are

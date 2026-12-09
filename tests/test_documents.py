@@ -713,3 +713,29 @@ def test_repository_settings_allow_the_mutation_script():
     assert "Bash(review_mutate.py *)" in settings["permissions"]["allow"]
     config = json.loads((ROOT / ".claude" / "workflow.json").read_text())
     assert config["review"]["testCommand"] == "uv run pytest -x -q"
+
+
+# SPEC 016: the decision, the 0.11.0 roadmap item and the backlog changes land with the PR.
+def test_documents_record_spec_016():
+    rows = [row for row in read("docs/DECISIONS.md").splitlines() if "SPEC 016" in row]
+    assert len(rows) == 1, rows
+    for token in [
+        "review_mutate.py",
+        "review.testCommand",
+        "maxTurns",
+        "INCOMPLETE",
+        "Unchecked:",
+        "2026-10-05",
+    ]:
+        assert token in rows[0], token
+    items = [item for item in roadmap_items() if "specs/016-final-review-safe-mutations" in item]
+    assert len(items) == 1 and items[0].startswith("- [x] 0.11.0"), items
+    backlog = read("docs/BACKLOG.md")
+    for trigger in [
+        "The first consumer review whose mutations went to `Unchecked:`",
+        "The first defect introduced by a final-review fix",
+        "The first escalation where the owner had to establish the base state",
+        "two consecutive specs run on 0.11.0 or later",
+    ]:
+        assert trigger in backlog, trigger
+    assert "The next change to the `final-review` skill" not in backlog

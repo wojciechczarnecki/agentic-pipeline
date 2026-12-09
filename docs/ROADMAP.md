@@ -348,6 +348,10 @@ code, are verified differently (a pipeline run against a fresh-repository canary
       at frozen per-model rates (visible content and the thinking signature apart), shown
       apart from the logged count, with a drift check (`docs/BACKLOG.md`, P2, trigger fired
       on 2026-10-05)
+- [x] 0.11.0: the final review's mutations run in `review_mutate.py` after the perspectives
+      return, with `review.testCommand`; three perspective agents with `maxTurns: 80` and
+      `INCOMPLETE`; every report carries an `Unchecked:` line
+      ([SPEC 016](../specs/016-final-review-safe-mutations/SPEC.md))
 
 ## Stage 9 — Evidence
 
