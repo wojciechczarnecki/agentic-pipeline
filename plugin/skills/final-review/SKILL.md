@@ -69,7 +69,11 @@ turn with the owner's question in between; in `/pipeline:ship` each mode is a se
    `git diff --stat origin/main...HEAD` (the full diff and the full versions of the files
    are read by the perspectives).
 2. **Three perspectives — in parallel**, as separate subagents (the `Agent` tool, all
-   three in one message). Each gets: the spec path, the diff command, its own
+   three in one message): `pipeline:review-compliance`, `pipeline:review-quality` and
+   `pipeline:review-tests`. They carry no file-writing tool, so no perspective can change
+   the tree the others read. When `models.final-review` is set to a value other than
+   `inherit`, pass it as `model` to each `Agent` call, so the perspectives run on the
+   reviewer's model whichever way a nested `inherit` resolves; otherwise pass none. Each gets: the spec path, the diff command, its own
    perspective, the finding format and the reading rule of the Reading section. It does not get the others' conclusions or your
    hypotheses. The review always runs all three perspectives, for a small change as for a
    large one: independence is the method, and three readers of a small diff cost little.
@@ -86,18 +90,48 @@ turn with the owner's question in between; in `/pipeline:ship` each mode is a se
    - **Tests:** are the key paths and edge cases covered (authorisation errors, missing
      resource, validation, empty lists, duplicates, length limits)? are the assertions
      concrete — not just the status code where the content matters? do the interface tests
-     use the same text keys as the code? Do they prove anything? Break the code a key test
-     covers (comment out the line or flip the condition), run the test and see it fail, then
-     restore the file; a test that stays green on broken code is a finding. When
+     use the same text keys as the code? Do they prove anything? Do not break code to find
+     out: for each key rule a test should protect, propose a mutation the test ought to catch
+     (comment out the line or flip the condition) and return the mutations as a JSON list in
+     the reply, the riskiest rule first, with `id` as `M1…Mn`, `file`, an `old` text unique in
+     its file, `new`, `tests` and `rule`. Return the list and never edit a file: the other
+     perspectives read the same tree, so the mutations run in step 3, one at a time, after
+     all three have returned. When
      `verify.scopes` has a UI scope and the change touches the interface — require in PLAN.md
      an entry on `<verify.command> <UI scope>` and on the visual artifacts looked at and the
      review scenario required by `<docs.conventions>`.
    The finding format from a perspective:
    `[blocker|worth-fixing|nit] file:line — scenario (input → wrong behaviour) — fix`.
-   Severities are tokens written as code in every language, like metric keys. Without the
-   `Agent` tool you run the three perspectives one after another in your own context, and
-   step 4 says what the report then states.
-3. **Merge and verify.** Merge duplicates. Check every finding yourself in the code —
+   Severities are tokens written as code in every language, like metric keys. Every
+   perspective reply ends with `Unchecked: <items> | none`. Without the `Agent` tool you
+   read the three briefs and follow them one after another in your own context, the tests
+   brief too producing a list, not edits; the script of step 3 still runs after all three,
+   and step 4 says what the report then states.
+3. **Mutations, then merge and verify.** Run the mutations after all three perspectives
+   have returned and before you write anything. Put the first 40 entries of the tests
+   perspective's list (the script refuses a longer one) into a JSON file outside the
+   repository (the session scratchpad or `$TMPDIR`) and run
+   `review_mutate.py <list> --out <results>` as a foreground Bash call with the tool's
+   `timeout` at its maximum, 600000 ms: the default of 120000 ms would end every call after
+   two minutes, long before the script's 8-minute budget. The script applies each mutation
+   to the working tree, runs `review.testCommand` and restores the file. When it ends with
+   `run again with the same --out`, call it again with the same `--out`. Exit 4 (no
+   `review.testCommand`): every mutation goes under `Unchecked:`, with one sentence on
+   setting `review.testCommand` in `.claude/workflow.json`. Exit 2 (a dirty tree): the
+   mutations go under `Unchecked:` with that reason. Exit 3 (a tracked change left behind):
+   restore the named file with `git restore -- <file>` — the tree was clean at the start, so
+   `HEAD` is the original — and say so in the report. A call a permission rule refuses: the
+   mutations go under `Unchecked:`, naming the allow rule `Bash(review_mutate.py *)`.
+   Judge the results. Read the `detail` of every `RED`: an import, collection, syntax or lint
+   error is not a caught mutation and counts as an `ERROR`. Every `GREEN` is a finding,
+   because the test does not protect its rule. An `ERROR` or `NOT_APPLIED` entry is
+   corrected once (a new id appended to the list, the same `--out`) or listed under
+   `Unchecked:`. The 40 counts every entry of the list, corrections included, so a
+   correction that would take the list past 40 goes under `Unchecked:`. A `NOT_REACHED`
+   entry after `total budget spent` goes under `Unchecked:` too. A perspective reply
+   without its `Unchecked:` line (cut off by the turn limit) counts as `INCOMPLETE`: its
+   whole brief goes under `Unchecked:`.
+   Then merge and verify. Merge duplicates. Check every finding yourself in the code —
    reject the false ones with a one-sentence reason. Set the final severity by the real
    risk. Then the report keeps at most five `nit` findings, the ones with the highest risk
    or maintenance cost; the rest are left out and only counted, in the sentence
@@ -106,8 +140,12 @@ turn with the owner's question in between; in `/pipeline:ship` each mode is a se
 4. **Write the report** in `## Final review` in PLAN.md: the date; the AC → evidence matrix;
    the findings, one line each in the form `- **F<n>** `<blocker|worth-fixing|nit>` — file:line —
    scenario — fix` with ids `F1…Fn`; the rejected ones with a reason, listed without that
-   form; the `Left out: N nit findings` sentence. The report's length follows the
-   findings: a review with none is the matrix and one line. When you had no `Agent` tool,
+   form; the `Left out: N nit findings` sentence; a mutation summary, one line per mutation
+   (`M1 — RED`), never in the `- **F<n>**` form, which `--derive` counts; and always the
+   line `Unchecked: <items> | none`, merged from the perspectives and the script, with
+   `none` when everything was checked. The report and the SUMMARY of your RESULT repeat the
+   `Unchecked:` line. The report's length follows the findings: a review with none is the
+   matrix, the `Unchecked:` line and one line. When you had no `Agent` tool,
    the report and the SUMMARY of your RESULT say in one sentence that the three
    perspectives ran in one context and are not independent. Then run
    `workflow_metrics.py --derive <spec-dir>`, which counts the findings into the `metrics:`
@@ -186,7 +224,8 @@ turn with the owner's question in between; in `/pipeline:ship` each mode is a se
 
 ## Guardrails
 
-- In report mode you fix nothing — the report first, changes after the decision.
+- In report mode you fix nothing — the report first, changes after the decision — and no
+  perspective edits a file; the mutations run only through `review_mutate.py`.
 - `done` means "a PR with green CI waits for the merge" — `workflow_metrics.py --close` sets it, never you.
 - Do not report cosmetic nits as blockers — the severity has to match the real risk.
 - You do not merge the PR (also enforced by this plugin's command guard).

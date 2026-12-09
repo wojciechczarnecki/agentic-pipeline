@@ -206,12 +206,14 @@ FILES = [f"skills/{name}/SKILL.md" for name in STAGE_SKILLS + sorted(NOT_STAGES)
 ]
 # Heading-like spans that are not SPEC/PLAN sections: frontmatter keys, the init scaffold's
 # placeholder marker, the RESULT key an escalation carries (SPEC 014) and the two layer
-# markers `init` strips from the CI templates (SPEC 015).
+# markers `init` strips from the CI templates (SPEC 015) and the `Unchecked:` line of the
+# final-review report (SPEC 016).
 OTHER_HEADINGS: set[str] = {
     "metrics:",
     "status:",
     "TODO:",
     "KIND:",
+    "Unchecked:",
     "# root layer",
     "# subdirectory layer",
 }

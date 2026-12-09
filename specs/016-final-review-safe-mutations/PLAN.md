@@ -289,7 +289,7 @@ in `tmp_path` as in `test_close.py`; the per-release changelog test of
       `claude plugin validate --strict plugin/` (when `claude` is on `PATH`; it must accept
       `maxTurns` and `tools` on a plugin agent) `iterations: 0`
 
-- [ ] 5. `final-review` skill, reviewer agent and the ship gate — files:
+- [x] 5. `final-review` skill, reviewer agent and the ship gate — files:
       `plugin/skills/final-review/SKILL.md` (report steps 2–4 as in Approach → Skill; step
       numbers and the existing pinned phrases kept: "always runs all three perspectives",
       "every finding with its severity", `Left out: N nit findings` in steps 3–5, "follows
@@ -317,7 +317,7 @@ in `tmp_path` as in `test_close.py`; the per-release changelog test of
       review with a finding, the `Unchecked: none` line and a mutation summary derives the
       same counters, and `--check` passes). Proving tests first: the new and changed tests
       are written and run red before the skill, agent and ship text changes.
-      Automatic verification: `uv run pytest -q plugin/tests/test_final_review_mutations.py plugin/tests/test_review_depth.py plugin/tests/test_stage_skills.py plugin/tests/test_pipeline_loop.py plugin/tests/test_stage_contract.py plugin/tests/test_prompt_style.py plugin/tests/test_derive.py plugin/tests/test_targeted_reading.py`
+      Automatic verification: `uv run pytest -q plugin/tests/test_final_review_mutations.py plugin/tests/test_review_depth.py plugin/tests/test_stage_skills.py plugin/tests/test_pipeline_loop.py plugin/tests/test_stage_contract.py plugin/tests/test_prompt_style.py plugin/tests/test_derive.py plugin/tests/test_targeted_reading.py` `iterations: 2`
 
 - [ ] 6. Allow rule and this repository's configuration — files:
       `plugin/templates/settings.json` (`"Bash(review_mutate.py *)"` after the
@@ -544,6 +544,17 @@ were all within the plan, and no dependency, migration or SPEC gap needs the own
 ## Deviations
 
 _(filled in by /pipeline:implement — one entry per deviation, with its rationale: `- `minor` — …` or `- `major` — …`)_
+
+- `minor` — `plugin/tests/test_init_templates.py::test_workflow_example_covers_every_key_and_validates`
+  (not in the plan) now also leaves `review` out of the key set it compares with the schema,
+  as it already does for the retired `implement`: step 1 added `review` to `SCHEMA`, and the
+  owner decision keeps `/pipeline:init` and `workflow.example.json` from writing it.
+- `minor` — `plugin/tests/test_language_contract.py` (`OTHER_HEADINGS`) gained `Unchecked:`,
+  because the `Unchecked:` line of the report is a code span ending in a colon, which the
+  quoted-heading check takes for a section name.
+- `minor` — the proving tests of steps 1 and 4 were written together with the change, not
+  run red first (step 1: a one-key schema change; step 4: the agent files); steps 2, 3 and 5
+  were run red first.
 
 ## Final review
 

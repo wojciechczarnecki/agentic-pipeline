@@ -174,7 +174,7 @@ valid `KIND:` counts as `decision`.
 
 1. `reviewer` in `report` mode → the report in PLAN.md → `## Final review`.
 2. Show the owner the findings table from SUMMARY, together with its sentence on how many
-   `nit` findings were left out, and ask `AskUserQuestion` — both in the session language,
+   `nit` findings were left out and its `Unchecked:` line, and ask `AskUserQuestion` — both in the session language,
    severity tokens untranslated:
    "Accept `blocker` and `worth-fixing`, reject `nit` (Recommended)" / "Accept
    all" / "I will choose one by one" / "Only `blocker`". On "I will choose one by one" ask

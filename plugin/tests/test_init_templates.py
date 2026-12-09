@@ -100,7 +100,8 @@ def test_the_adr_template_has_twins():
 def test_workflow_example_covers_every_key_and_validates(tmp_path):
     example = json.loads((TEMPLATES / "workflow.example.json").read_text())
     # `implement` is a retired key (0.9.0): the schema still accepts it, the example omits it.
-    assert set(example) == set(workflow_config.SCHEMA) - {"implement"}
+    # `review` is omitted until `/pipeline:init` writes it (docs/BACKLOG.md, SPEC 016).
+    assert set(example) == set(workflow_config.SCHEMA) - {"implement", "review"}
     (tmp_path / ".git").mkdir()
     (tmp_path / ".claude").mkdir()
     (tmp_path / ".claude" / "workflow.json").write_text(json.dumps(example))

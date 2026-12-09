@@ -17,7 +17,8 @@ end with a RESULT block.
 METRICS of this stage:
 - `report`: `final_review_blockers`, `final_review_worth_fixing`, `final_review_nits`;
   in SUMMARY the findings table `id | severity | one sentence` and the sentence stating how
-  many `nit` findings were left out (`Left out: N nit findings`); when you had no `Agent`
+  many `nit` findings were left out (`Left out: N nit findings`) and the `Unchecked:` line
+  of the report; when you had no `Agent`
   tool, SUMMARY also says in one sentence that the three perspectives ran in one context
   and are not independent;
 - `apply`: `findings_accepted`, `findings_rejected`, with `STATUS: implemented`; in SUMMARY
