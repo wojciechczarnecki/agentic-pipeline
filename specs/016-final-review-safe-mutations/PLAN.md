@@ -253,7 +253,7 @@ in `tmp_path` as in `test_close.py`; the per-release changelog test of
       Automatic verification: `uv run pytest -q plugin/tests/test_review_mutate.py` and
       `uv run ruff check plugin/bin/review_mutate.py plugin/tests/test_review_mutate.py` `iterations: 1`
 
-- [ ] 3. `review_mutate.py` — signals, budget, resume — files: `plugin/bin/review_mutate.py`,
+- [x] 3. `review_mutate.py` — signals, budget, resume — files: `plugin/bin/review_mutate.py`,
       `plugin/tests/test_review_mutate.py`. Signal test, parametrized over SIGTERM, SIGHUP,
       SIGINT: the fixture's test command sleeps 30 s; the test polls (≤ 10 s) until the
       mutated file differs from its original, sends the signal to the script, then asserts
@@ -265,7 +265,7 @@ in `tmp_path` as in `test_close.py`; the per-release changelog test of
       adds to `elapsed_seconds`; a spent total budget starts nothing (`total budget spent`);
       41 mutations → exit 2 and no change. Proving tests first: written and run red against
       the step 2 script before the signal and budget code is added.
-      Automatic verification: `uv run pytest -q plugin/tests/test_review_mutate.py`
+      Automatic verification: `uv run pytest -q plugin/tests/test_review_mutate.py` `iterations: 1`
 
 - [ ] 4. Perspective agents — files: `plugin/agents/review-compliance.md`,
       `plugin/agents/review-quality.md`, `plugin/agents/review-tests.md` (new; content as in

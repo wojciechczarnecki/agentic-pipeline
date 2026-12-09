@@ -6,8 +6,12 @@
 # The test command is `review.testCommand` of .claude/workflow.json with the mutation's test
 # files appended, run without a shell; exit 0 is GREEN, a code in `review.redExitCodes`
 # (default [1]) is RED, any other code is ERROR.
+# Budget: no run starts after CALL_SECONDS of one call, a call ends within HARD_SECONDS, and
+# the calls that share one --out file stop after TOTAL_SECONDS; what was not run is
+# NOT_REACHED, and a second call with the same --out runs only those ids.
 # Exit codes: 0 — the call finished; 2 — refused before any change; 3 — a tracked change was
-# left in the tree; 4 — `review.testCommand` is not set.
+# left in the tree; 4 — `review.testCommand` is not set; 128+n — interrupted by signal n (the
+# file is restored first).
 import argparse
 import json
 import os
@@ -23,13 +27,35 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import workflow_config  # noqa: E402
 
+CALL_SECONDS = 480
 RUN_SECONDS = 300
+HARD_SECONDS = 540
+TOTAL_SECONDS = 1800
+MAX_MUTATIONS = 40
 FAILURE_START = re.compile(r"^(FAILED |ERROR |FAIL:|ERROR:|E {3}|Traceback)|\w(Error|Exception):")
 EXCEPTION_LINE = re.compile(r"\w+(Error|Exception):")
 
 
 class RefusedError(Exception):
     pass
+
+
+class InterruptedBySignal(Exception):
+    def __init__(self, signum: int):
+        super().__init__(signum)
+        self.signum = signum
+
+
+class Signals:
+    armed = False
+    pending = 0
+
+    @classmethod
+    def handle(cls, signum, frame):
+        if cls.armed:
+            cls.armed = False
+            raise InterruptedBySignal(signum)
+        cls.pending = signum
 
 
 def now() -> float:
@@ -63,6 +89,8 @@ def load_mutations(path: str) -> list[dict]:
         raise RefusedError(f"{path}: cannot be read as JSON ({exc})") from None
     if not isinstance(data, list) or not all(isinstance(item, dict) for item in data):
         raise RefusedError("the mutation list has to be a JSON list of objects")
+    if len(data) > MAX_MUTATIONS:
+        raise RefusedError(f"at most {MAX_MUTATIONS} mutations per review; got {len(data)}")
     seen = set()
     for item in data:
         ident = item.get("id")
@@ -94,13 +122,15 @@ def refusal(root: Path, item: dict, protected: Path | None) -> tuple[Path | None
         return None, "files under .claude/ are never mutated"
     if protected is not None and (target == protected or protected in target.parents):
         return None, "files under the git hooks directory are never mutated"
+    count = target.read_bytes().count(item["old"].encode())
+    if count != 1:
+        return None, f"`old` occurs {count} times, not once"
     for entry in item.get("tests", []):
         path = entry.split("::")[0]
         if entry.startswith("-"):
             return None, f"the test argument `{entry}` looks like an option"
-        resolved = (root / path).resolve()
         try:
-            inside = resolved.relative_to(root).as_posix()
+            inside = (root / path).resolve().relative_to(root).as_posix()
         except ValueError:
             return None, f"the test file `{path}` lies outside the repository"
         if not is_tracked(root, inside):
@@ -121,6 +151,20 @@ def summarise(output: str) -> str:
     return detail[:300]
 
 
+def stop_group(proc: subprocess.Popen) -> None:
+    try:
+        os.killpg(proc.pid, signal.SIGTERM)
+        proc.wait(timeout=5)
+    except ProcessLookupError:
+        return
+    except subprocess.TimeoutExpired:
+        try:
+            os.killpg(proc.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+        proc.wait()
+
+
 def run_tests(argv: list[str], cwd: Path, timeout: float) -> tuple[int | None, str]:
     proc = subprocess.Popen(
         argv,
@@ -134,16 +178,30 @@ def run_tests(argv: list[str], cwd: Path, timeout: float) -> tuple[int | None, s
     try:
         output, _ = proc.communicate(timeout=timeout)
     except subprocess.TimeoutExpired:
-        os.killpg(proc.pid, signal.SIGKILL)
+        stop_group(proc)
         output, _ = proc.communicate()
         return None, output
+    except BaseException:
+        stop_group(proc)
+        raise
     return proc.returncode, output
 
 
-def write_out(path: Path, results: list[dict], elapsed: float) -> None:
+def write_out(path: Path, records: dict[str, dict], elapsed: float) -> None:
     temporary = path.with_name(path.name + ".tmp")
-    temporary.write_text(json.dumps({"elapsed_seconds": round(elapsed, 1), "results": results}))
+    body = {"elapsed_seconds": round(elapsed, 1), "results": list(records.values())}
+    temporary.write_text(json.dumps(body))
     os.replace(temporary, path)
+
+
+def read_out(path: Path) -> tuple[dict[str, dict], float]:
+    if not path.exists():
+        return {}, 0.0
+    try:
+        data = json.loads(path.read_text())
+        return {r["id"]: r for r in data["results"]}, float(data["elapsed_seconds"])
+    except (OSError, ValueError, KeyError, TypeError):
+        raise RefusedError(f"{path}: is not a results file of this script") from None
 
 
 def result_of(item: dict, status: str, detail: str, code: int | None, seconds: float) -> dict:
@@ -158,41 +216,81 @@ def result_of(item: dict, status: str, detail: str, code: int | None, seconds: f
     }
 
 
-def mutate_one(root: Path, target: Path, item: dict, command: list[str], red: list[int]) -> dict:
+def mutate_one(
+    root: Path, target: Path, item: dict, command: list[str], red: list[int], timeout: float
+) -> dict:
     original = target.read_bytes()
-    old = item["old"].encode()
-    count = original.count(old)
-    if count != 1:
-        return result_of(item, "NOT_APPLIED", f"`old` occurs {count} times, not once", None, 0)
     started = now()
     try:
-        target.write_bytes(original.replace(old, item["new"].encode()))
-        code, output = run_tests(command + item.get("tests", []), root, RUN_SECONDS)
+        target.write_bytes(original.replace(item["old"].encode(), item["new"].encode()))
+        Signals.armed = True
+        code, output = run_tests(command + item.get("tests", []), root, timeout)
     finally:
+        Signals.armed = False
         target.write_bytes(original)
         if target.read_bytes() != original:
             raise RefusedError(f"{item['file']} could not be restored")
     seconds = now() - started
-    if code is None:
+    if code is None and timeout >= RUN_SECONDS:
         return result_of(item, "ERROR", f"timed out after {RUN_SECONDS} s", None, seconds)
+    if code is None:
+        return result_of(item, "NOT_REACHED", "the review's time budget ran out", None, seconds)
     status = "GREEN" if code == 0 else "RED" if code in red else "ERROR"
     detail = "" if status == "GREEN" else summarise(output)
     return result_of(item, status, detail, code, seconds)
 
 
-def main(argv: list[str]) -> int:
+def parse(argv: list[str]) -> tuple[Path, list[dict], Path]:
     parser = argparse.ArgumentParser(prog="review_mutate.py")
     parser.add_argument("mutations")
     parser.add_argument("--out", required=True)
     args = parser.parse_args(argv)
+    root = repository_root()
+    mutations = load_mutations(args.mutations)
+    out = Path(args.out).resolve()
+    if out == root or root in out.parents:
+        raise RefusedError("--out has to lie outside the repository, or it would dirty the tree")
+    return root, mutations, out
+
+
+def summary(records: dict[str, dict], total_elapsed: float) -> str:
+    counts: dict[str, int] = {}
+    for entry in records.values():
+        counts[entry["status"]] = counts.get(entry["status"], 0) + 1
+    line = ", ".join(f"{status} {n}" for status, n in sorted(counts.items()))
+    if "NOT_REACHED" not in counts:
+        return f"{line}; done"
+    if total_elapsed >= TOTAL_SECONDS:
+        return f"{line}; total budget spent"
+    return f"{line}; run again with the same --out"
+
+
+def pending_ids(mutations: list[dict], records: dict[str, dict]) -> list[dict]:
+    return [
+        m
+        for m in mutations
+        if records.get(m["id"], {}).get("status", "NOT_REACHED") == "NOT_REACHED"
+    ]
+
+
+def process(root, item, protected, command, red, records, previous, started) -> None:
+    target, reason = refusal(root, item, protected)
+    if target is None:
+        records[item["id"]] = result_of(item, "NOT_APPLIED", reason, None, 0)
+        return
+    call_elapsed = now() - started
+    total = previous + call_elapsed
+    timeout = min(RUN_SECONDS, HARD_SECONDS - call_elapsed, TOTAL_SECONDS - total)
+    if call_elapsed >= CALL_SECONDS or timeout <= 0:
+        why = "total budget spent" if total >= TOTAL_SECONDS else "call budget spent"
+        records[item["id"]] = result_of(item, "NOT_REACHED", why, None, 0)
+        return
+    records[item["id"]] = mutate_one(root, target, item, command, red, timeout)
+
+
+def main(argv: list[str]) -> int:
     try:
-        root = repository_root()
-        mutations = load_mutations(args.mutations)
-        out = Path(args.out).resolve()
-        if out == root or root in out.parents:
-            raise RefusedError(
-                "--out has to lie outside the repository, or it would dirty the tree"
-            )
+        root, mutations, out = parse(argv)
     except RefusedError as exc:
         print(f"review_mutate: {exc}", file=sys.stderr)
         return 2
@@ -214,33 +312,56 @@ def main(argv: list[str]) -> int:
             file=sys.stderr,
         )
         return 2
+    try:
+        records, previous = read_out(out)
+    except RefusedError as exc:
+        print(f"review_mutate: {exc}", file=sys.stderr)
+        return 2
     command = shlex.split(command_text)
     red = config.get("review.redExitCodes", [1])
     hooks = config.get("gitHooksDir")
     protected = (root / hooks).resolve() if hooks else None
-    results: list[dict] = []
     started = now()
-    for item in mutations:
-        target, reason = refusal(root, item, protected)
-        if target is None:
-            results.append(result_of(item, "NOT_APPLIED", reason, None, 0))
-        else:
-            try:
-                results.append(mutate_one(root, target, item, command, red))
-            except RefusedError as exc:
-                print(f"review_mutate: {exc}", file=sys.stderr)
-                write_out(Path(args.out), results, now() - started)
-                return 3
+    handlers = {}
+    for number in (signal.SIGTERM, signal.SIGHUP, signal.SIGINT):
+        handlers[number] = signal.signal(number, Signals.handle)
+    Signals.pending = 0
+    current: dict | None = None
+    try:
+        for item in pending_ids(mutations, records):
+            current = item
+            if Signals.pending:
+                raise InterruptedBySignal(Signals.pending)
+            process(root, item, protected, command, red, records, previous, started)
+            current = None
+            write_out(out, records, previous + now() - started)
             left = dirty_paths(root)
             if left:
-                write_out(Path(args.out), results, now() - started)
                 print("review_mutate: tracked changes left: " + ", ".join(left), file=sys.stderr)
+                for rest in pending_ids(mutations, records):
+                    records[rest["id"]] = result_of(
+                        rest, "NOT_REACHED", "stopped after exit 3", None, 0
+                    )
+                write_out(out, records, previous + now() - started)
                 return 3
-        write_out(Path(args.out), results, now() - started)
-    counts: dict[str, int] = {}
-    for entry in results:
-        counts[entry["status"]] = counts.get(entry["status"], 0) + 1
-    print(", ".join(f"{status} {n}" for status, n in sorted(counts.items())) + "; done")
+    except RefusedError as exc:
+        write_out(out, records, previous + now() - started)
+        print(f"review_mutate: {exc}", file=sys.stderr)
+        return 3
+    except InterruptedBySignal as exc:
+        for item in mutations:
+            if records.get(item["id"], {}).get("status", "NOT_REACHED") == "NOT_REACHED":
+                why = (
+                    "interrupted" if item is not current else f"interrupted by signal {exc.signum}"
+                )
+                records[item["id"]] = result_of(item, "NOT_REACHED", why, None, 0)
+        write_out(out, records, previous + now() - started)
+        print(f"review_mutate: interrupted by signal {exc.signum}", file=sys.stderr)
+        return 128 + exc.signum
+    finally:
+        for number, handler in handlers.items():
+            signal.signal(number, handler)
+    print(summary(records, previous + now() - started))
     return 0
 
 
