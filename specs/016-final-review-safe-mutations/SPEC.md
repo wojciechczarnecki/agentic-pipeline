@@ -3,6 +3,8 @@ status: spec-ready
 stage_history:
   - "spec-draft — 2026-12-09"
   - "spec-ready — 2026-12-09"
+metrics:
+  started_at: 2026-12-09T14:59
 ---
 
 # SPEC 016 — final-review-safe-mutations
