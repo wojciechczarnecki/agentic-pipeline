@@ -40,7 +40,7 @@ class RefusedError(Exception):
     pass
 
 
-class InterruptedBySignal(Exception):
+class SignalInterruptError(Exception):
     def __init__(self, signum: int):
         super().__init__(signum)
         self.signum = signum
@@ -54,7 +54,7 @@ class Signals:
     def handle(cls, signum, frame):
         if cls.armed:
             cls.armed = False
-            raise InterruptedBySignal(signum)
+            raise SignalInterruptError(signum)
         cls.pending = signum
 
 
@@ -331,7 +331,7 @@ def main(argv: list[str]) -> int:
         for item in pending_ids(mutations, records):
             current = item
             if Signals.pending:
-                raise InterruptedBySignal(Signals.pending)
+                raise SignalInterruptError(Signals.pending)
             process(root, item, protected, command, red, records, previous, started)
             current = None
             write_out(out, records, previous + now() - started)
@@ -348,7 +348,7 @@ def main(argv: list[str]) -> int:
         write_out(out, records, previous + now() - started)
         print(f"review_mutate: {exc}", file=sys.stderr)
         return 3
-    except InterruptedBySignal as exc:
+    except SignalInterruptError as exc:
         for item in mutations:
             if records.get(item["id"], {}).get("status", "NOT_REACHED") == "NOT_REACHED":
                 why = (
