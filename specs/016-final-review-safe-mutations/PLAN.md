@@ -450,6 +450,21 @@ in `tmp_path` as in `test_close.py`; the per-release changelog test of
 
 Record the results in this section when done.
 
+Results (implement, 2026-12-09):
+
+1. `bash scripts/check.sh` — ruff, black and pytest (2711 tests) green; `claude plugin
+   validate --strict plugin/` red with `bin: claude.ai refuses a plugin with files in its
+   bin/ folder` (Claude Code 2.1.340), a warning that is identical on the tree before this
+   spec (checked with `git stash -u`), so not caused by this change; the agent files with
+   `maxTurns` and `tools` are listed under `agents:` without an error.
+2. Dogfood on this repository, clean tree: `M1` (`LANGUAGES` without `pl`) → `RED`, `detail`
+   `E AssertionError: assert '`language` has to be one of: en, pl' in …`, not an import
+   error; `git status --porcelain` empty afterwards.
+3. The mutation of the workflow configuration file → `NOT_APPLIED` ("files under .claude/
+   are never mutated"), file untouched.
+4. Step 10 not performed: the sandbox backend is missing (`socat` is not installed;
+   `scripts/eval.sh` refuses to run), see the escalation.
+
 ### Manual (performed by the owner)
 
 - After the 0.11.0 release (or in a `--plugin-dir` session), run `/pipeline:final-review`
