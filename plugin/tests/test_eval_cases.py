@@ -328,6 +328,48 @@ def test_final_review_fixture_is_ready_for_the_skill(free_shipping):
     assert {"shop/shipping.py", "tests/test_shipping.py"} <= set(changed)
 
 
+# SPEC 016, AC15: the review's mutations run `review.testCommand`; the fixture sets one that
+# takes test files as arguments, because `unittest discover -s tests` cannot.
+def test_the_fixture_configures_the_test_command(free_shipping):
+    config = json.loads((free_shipping / ".claude" / "workflow.json").read_text())
+    assert config["review"]["testCommand"] == "python3 -m unittest -q"
+    result = run(
+        [sys.executable, str(PLUGIN / "bin" / "workflow_config.py"), "--check"], free_shipping
+    )
+    assert result.returncode == 0, result.stderr
+
+
+def test_the_boundary_mutation_stays_green_in_the_fixture(free_shipping, tmp_path_factory):
+    work = tmp_path_factory.mktemp("mutations")
+    rule = "shop/shipping.py"
+    mutations = [
+        {
+            "id": "M1",
+            "file": rule,
+            "old": "subtotal_cents > FREE_FROM_CENTS",
+            "new": "subtotal_cents >= FREE_FROM_CENTS",
+            "tests": ["tests/test_shipping.py"],
+        },
+        {
+            "id": "M2",
+            "file": rule,
+            "old": "        return 0",
+            "new": "        return 1",
+            "tests": ["tests/test_shipping.py"],
+        },
+    ]
+    (work / "m.json").write_text(json.dumps(mutations))
+    script = PLUGIN / "bin" / "review_mutate.py"
+    result = run(
+        [sys.executable, str(script), str(work / "m.json"), "--out", str(work / "r.json")],
+        free_shipping,
+    )
+    assert result.returncode == 0, result.stderr
+    found = {r["id"]: r["status"] for r in json.loads((work / "r.json").read_text())["results"]}
+    assert found == {"M1": "GREEN", "M2": "RED"}
+    assert git(free_shipping, "status", "--porcelain", "--untracked-files=no") == ""
+
+
 def test_the_boundary_defect_hides_behind_a_green_suite(free_shipping):
     spec = (free_shipping / "specs" / "001-free-shipping" / "SPEC.md").read_text()
     assert "100.00 or more" in spec

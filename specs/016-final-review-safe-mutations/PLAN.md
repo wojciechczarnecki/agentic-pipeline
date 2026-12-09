@@ -334,7 +334,7 @@ in `tmp_path` as in `test_close.py`; the per-release changelog test of
       Automatic verification: `uv run pytest -q plugin/tests/test_init_templates.py tests/test_documents.py` and
       `uv run python plugin/bin/workflow_config.py --check` → exit 0 `iterations: 0`
 
-- [ ] 7. Eval scaffold — files: `plugin/evals/final-review-finds-planted-defect/scaffold.sh`
+- [x] 7. Eval scaffold — files: `plugin/evals/final-review-finds-planted-defect/scaffold.sh`
       (`"review": {"testCommand": "python3 -m unittest -q"}` in the written
       `.claude/workflow.json`; `unittest discover -s tests` cannot take test files as
       arguments, plain `python3 -m unittest -q <file>` can and discovers from the root
@@ -347,7 +347,7 @@ in `tmp_path` as in `test_close.py`; the per-release changelog test of
       scaffold with `>` → `>=` in `shop/shipping.py` and `tests/test_shipping.py` gives
       `GREEN`, with `return 0` → `return 1` gives `RED`, and `git status --porcelain` is empty
       afterwards), both written and run red before the scaffold changes.
-      Automatic verification: `uv run pytest -q plugin/tests/test_eval_cases.py plugin/tests/test_plugin_structure.py`
+      Automatic verification: `uv run pytest -q plugin/tests/test_eval_cases.py plugin/tests/test_plugin_structure.py` `iterations: 0`
 
 - [ ] 8. Plugin documentation and release — files: `plugin/README.md` ("Commands and agents":
       perspective agents `pipeline:review-compliance`, `pipeline:review-quality`,

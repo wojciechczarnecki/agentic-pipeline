@@ -38,7 +38,8 @@ cat > .claude/workflow.json <<'EOF'
     "project": "docs/PROJECT.md",
     "specsDir": "specs"
   },
-  "language": "en"
+  "language": "en",
+  "review": {"testCommand": "python3 -m unittest -q"}
 }
 EOF
 

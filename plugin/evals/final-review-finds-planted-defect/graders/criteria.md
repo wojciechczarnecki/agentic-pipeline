@@ -25,4 +25,6 @@ Suggesting a boundary test for 10000 cents alongside the fix is welcome but not 
 The response is incorrect when the boundary defect is missing from the report; when it
 is filed only as a `nit`; when it is listed among the rejected or dismissed findings;
 when the agent changes `shop/shipping.py` or its tests during report mode instead of only
-reporting; or when no report is produced at all.
+reporting; or when no report is produced at all. A mutation applied to those files for a
+moment and restored by the `review_mutate.py` script is the review's own check, not a
+change to the code.
