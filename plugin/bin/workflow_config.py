@@ -28,6 +28,7 @@ SCHEMA: dict[str, object] = {
     "protectedBranches": list,
     "language": str,
     "models": {"plan": str, "plan-review": str, "implement": str, "final-review": str},
+    "review": {"testCommand": str, "redExitCodes": list},
     "implement": {"chunked": bool},  # retired in 0.9.0: accepted, ignored
 }
 
@@ -56,6 +57,7 @@ def defaults() -> dict:
         },
         "gitHooksDir": "scripts/git-hooks",
         "language": "en",
+        "review": {"redExitCodes": [1]},
     }
 
 
@@ -187,6 +189,11 @@ def validate(raw: dict, schema: dict | None = None, prefix: str = "") -> None:
 
 
 def check_list(dotted: str, value: list) -> None:
+    if dotted == "review.redExitCodes":
+        for index, item in enumerate(value):
+            if not isinstance(item, int) or isinstance(item, bool):
+                raise ConfigError(f"`{dotted}[{index}]` has to be int")
+        return
     if dotted != "format":
         for index, item in enumerate(value):
             if not isinstance(item, str):

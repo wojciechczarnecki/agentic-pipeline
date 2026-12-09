@@ -37,6 +37,7 @@ def test_defaults_cover_every_documented_key():
     assert data["docs"]["specsDir"] == "specs"
     assert data["gitHooksDir"] == "scripts/git-hooks"
     assert data["language"] == "en"
+    assert data["review"] == {"redExitCodes": [1]}
     assert "migrations" not in data
 
 
@@ -355,3 +356,38 @@ def test_implement_bool_does_not_open_other_keys(repo, data, fragment):
     write_config(repo, data)
     with pytest.raises(workflow_config.ConfigError, match=fragment):
         workflow_config.load(repo)
+
+
+# SPEC 016, AC9: the `review` section carries the command the final review's mutations run.
+def test_review_section_is_accepted(repo):
+    write_config(repo, {"review": {"testCommand": "uv run pytest -x -q", "redExitCodes": [1, 2]}})
+    config = workflow_config.load(repo)
+    assert config.get("review.testCommand") == "uv run pytest -x -q"
+    assert config.get("review.redExitCodes") == [1, 2]
+    assert run_cli(repo, "--check").returncode == 0
+
+
+@pytest.mark.parametrize(
+    "review, fragment",
+    [
+        ({"x": 1}, "unknown key `review.x`"),
+        ({"testCommand": 1}, "`review.testCommand` has to be str"),
+        ({"redExitCodes": "1"}, "`review.redExitCodes` has to be list"),
+        ({"redExitCodes": [1, "2"]}, "`review.redExitCodes[1]` has to be int"),
+        ({"redExitCodes": [True]}, "`review.redExitCodes[0]` has to be int"),
+        ("pytest", "`review` has to be an object"),
+    ],
+)
+def test_review_errors_are_readable(repo, review, fragment):
+    write_config(repo, {"review": review})
+    result = run_cli(repo, "--check")
+    assert result.returncode == 1
+    assert fragment in result.stderr
+
+
+def test_load_sections_drops_only_a_bad_review(repo):
+    write_config(repo, {"review": {"redExitCodes": ["1"]}, "language": "pl"})
+    config, problems = workflow_config.load_sections(repo)
+    assert len(problems) == 1 and "review.redExitCodes" in problems[0], problems
+    assert config.get("review") == {"redExitCodes": [1]}
+    assert config.get("language") == "pl"

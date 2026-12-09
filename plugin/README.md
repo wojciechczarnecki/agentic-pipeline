@@ -65,6 +65,8 @@ the others keep configuring the rules — a typo in one key does not disarm the 
 | `protectedBranches` | absent | extra branch names the guard treats exactly like `main`/`master` (which stay protected whatever the list says); exact names, no patterns; binds agent sessions only — the `pre-push` hook and `/pipeline:init` do not read or write it |
 | `language` | `"en"` | the language of every file the pipeline writes into the repository and of PR descriptions — supported `en`, `pl`; any other value warns and falls back to `en` (see the language contract below) |
 | `models` | absent | the model per stage agent started by `/pipeline:ship`: keys `plan`, `plan-review`, `implement`, `final-review`; values `inherit` (the session model), `sonnet`, `opus`, `haiku`, `fable`; a stage without an entry inherits; a bad entry warns and only that stage inherits. `/pipeline:init` writes `{"implement": "sonnet"}` — a guess not yet measured, until the Stage 7 comparison |
+| `review.testCommand` | absent | the command the final review's mutations run, with the mutation's test files appended as arguments, without a shell (for example `uv run pytest -x -q`); absent = the mutations are listed under `Unchecked:` |
+| `review.redExitCodes` | `[1]` | the exit codes of that command counted as a failing test (`RED`); exit 0 is `GREEN`, any other code an `ERROR` |
 | `implement.chunked` | retired | retired in 0.9.0: a boolean is still accepted and ignored, and `workflow_config.py --check` says on stderr that the `implement` section can be removed; any other key in `implement`, or a non-boolean value, is still a validation error. `/pipeline:init` does not write it |
 
 Full example: `templates/workflow.example.json`.

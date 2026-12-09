@@ -216,7 +216,7 @@ in `tmp_path` as in `test_close.py`; the per-release changelog test of
 
 ## Steps
 
-- [ ] 1. `review` configuration section — files: `plugin/bin/workflow_config.py`,
+- [x] 1. `review` configuration section — files: `plugin/bin/workflow_config.py`,
       `plugin/tests/test_workflow_config.py`, `plugin/README.md` (two rows in the
       configuration table: `review.testCommand` — absent, the command the final review's
       mutations run, test files appended, no shell; `review.redExitCodes` — `` `[1]` ``, the
@@ -227,7 +227,7 @@ in `tmp_path` as in `test_close.py`; the per-release changelog test of
       give exit 1 from `--check` with a readable message; `load_sections` with a bad `review`
       keeps every other section and returns `review` as `{"redExitCodes": [1]}` with one
       problem; `defaults()` assertion in `test_defaults_cover_every_documented_key` extended.
-      Automatic verification: `uv run pytest -q plugin/tests/test_workflow_config.py plugin/tests/test_readme.py`
+      Automatic verification: `uv run pytest -q plugin/tests/test_workflow_config.py plugin/tests/test_readme.py` `iterations: 0`
 
 - [ ] 2. `review_mutate.py` — refusals, path rules, apply, run, classify, restore —
       files: `plugin/bin/review_mutate.py` (new, `chmod +x`),
