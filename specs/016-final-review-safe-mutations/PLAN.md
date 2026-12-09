@@ -1,0 +1,452 @@
+# PLAN 016 — final-review-safe-mutations
+
+## Owner summary
+
+- **Approach:** A new standard-library script `plugin/bin/review_mutate.py` applies the
+  tests perspective's mutations one at a time in the main tree, runs `review.testCommand`
+  (new, validated `review` section) without a shell, restores each file byte for byte (also
+  on SIGTERM/SIGHUP/SIGINT) and writes one result per mutation to a resumable file outside
+  the repository. The three perspectives become plugin agents `review-compliance`,
+  `review-quality`, `review-tests` (`model: inherit`, `maxTurns: 80`, no Write/Edit); the
+  tests perspective returns a JSON list instead of editing; the reviewer runs the script
+  after all three return and every report carries an `Unchecked:` line.
+- **Main risks:** `.claude/settings.json` and `.claude/workflow.json` sit behind `ask` rules,
+  so step 6 may need the owner's approval of the edit (escalated as `permission` if refused);
+  the perspectives keep `Bash` (they need `git diff`), so "no file-writing tool" means no
+  Write/Edit/NotebookEdit and a written rule, not a sandbox; the live eval runs of step 10
+  cost real money and need the sandbox backend.
+- **New dependency:** no — the script is standard library (SPEC → Owner decisions,
+  2026-12-09).
+- **Data migration:** no (SPEC → Owner decisions, 2026-12-09).
+- **Manual scenarios for the owner:** 1 — a final review of a real spec with
+  `review.testCommand` set leaves `git status` clean and its report shows mutation results,
+  `Unchecked:` and `Left out:` (AC17).
+
+## Approach
+
+Read for this plan:
+
+- `specs/016-final-review-safe-mutations/SPEC.md` — read in full.
+- `docs/CONVENTIONS.md` — read in full (tests as subprocesses on plain `python3`, standard
+  library in `plugin/bin`, eval cost policy, `eval.sh` refuses a dirty `plugin/`, scripts
+  called through `PATH` behind an allow rule).
+- `docs/DECISIONS.md` — searched for "perspective", "final review", "workflow_metrics.py *",
+  "PATH": the 2026-09-24 rows (three perspectives always; nit cap only in the merge, never in
+  the perspectives' prompts; perspectives counted as descendants of the stage agent in
+  `--record-cost`), 2026-09-21 (scripts by name through `PATH`), 2026-10-05 (tests
+  perspective still breaks code — superseded by this spec's new row).
+- `docs/ROADMAP.md` — searched for "0.10", "Stage 10", "final review": the last release is
+  the 0.10.1 item under Stage 10; Stage 9 follows it in the file.
+- `docs/BACKLOG.md` — searched for "final review", "perspective", "review pack", "Models":
+  the P2 "Review" item (review pack) and the P3 "Models" and "Stages" items.
+- `plugin/README.md` — searched for "perspective", "Stage agents", "workflow_metrics.py *",
+  the configuration table, "Implementation and review", "Recording cost".
+- Code read in full: `plugin/skills/final-review/SKILL.md`, `plugin/agents/reviewer.md`,
+  `plugin/bin/workflow_config.py`, `plugin/templates/settings.json`, `.claude/settings.json`,
+  `.claude/workflow.json`, `plugin/evals/final-review-finds-planted-defect/` (case, scaffold,
+  criteria); the tests that pin these files: `test_review_depth.py`,
+  `test_plugin_structure.py`, `test_stage_contract.py`, `test_language_contract.py`,
+  `test_workflow_config.py` (list of tests), `test_release_0_10_1.py`; searched
+  `workflow_metrics.py` (`STAGE_AGENTS`, `stage_of`, `owning_stage`), `spec_forms.py`
+  (`FINAL_FINDING`), `test_eval_cases.py`, `test_init_templates.py`, `tests/test_documents.py`,
+  `scripts/eval_receipt.py` (`PREFIX_RULES`), `scripts/eval.sh` (options).
+
+### Design
+
+**Configuration.** `SCHEMA["review"] = {"testCommand": str, "redExitCodes": list}`;
+`defaults()` gains `"review": {"redExitCodes": [1]}` (no default `testCommand`: absent means
+"not configured"). `check_list` checks `review.redExitCodes` items as `int` and not `bool`;
+every other list keeps the string rule. `load_sections` already drops a faulty top-level
+section alone, so a bad `review` falls back to `{"redExitCodes": [1]}` and `--check`
+(through `load`) exits 1 with the message — no new mechanism.
+
+**Script `plugin/bin/review_mutate.py`** (executable, `#!/usr/bin/env python3`, imports
+`workflow_config` from its own directory like `workflow_metrics.py` does):
+
+```
+review_mutate.py <mutations.json> --out <results.json>
+mutation: {"id": str, "file": str, "old": str, "new": str,
+           "tests": [str, ...] (optional), "rule": str (optional)}
+result:   {"id", "file", "rule", "status", "detail", "exit_code": int | null, "seconds": float}
+out file: {"elapsed_seconds": float, "results": [result, ...]}
+status:   GREEN | RED | ERROR | NOT_APPLIED | NOT_REACHED
+exit:     0 call finished · 2 refused before any change · 3 tracked change left after the
+          run · 4 `review.testCommand` not set · 128+n interrupted by signal n (file restored)
+```
+
+- Order of checks, all before any change: usage and input shape (a JSON list of objects,
+  unique non-empty `id`, non-empty `old`, at most 40 entries → else exit 2 naming the rule);
+  `--out` resolved outside the repository's work tree (else exit 2 — an untracked file there
+  would leave `git status` dirty); `review.testCommand` from `load_sections` (missing → exit 4,
+  the message names `review.testCommand` and `.claude/workflow.json`, and prints any config
+  problem); clean tree `git status --porcelain --untracked-files=no` (else exit 2, "the tree
+  must be clean").
+- Per mutation, `NOT_APPLIED` with a reason and no write when: `file` resolves (symlinks
+  followed) outside the repository root, is not tracked (`git ls-files --error-unmatch`), or
+  its resolved repository-relative path lies under `.claude/` or the configured
+  `gitHooksDir`; the UTF-8 bytes of `old` occur zero or more than once (detail names the
+  count); a `tests` entry starts with `-` or its path part (before `::`) is not a tracked
+  file.
+- Run: `shlex.split(testCommand) + tests`, `subprocess.Popen(..., start_new_session=True)`,
+  stdout and stderr merged, cwd = repository root, no shell. Exit 0 → `GREEN`; in
+  `review.redExitCodes` → `RED`; anything else → `ERROR`. `detail` = the first line matching
+  a failure pattern (`FAILED `, `ERROR `, `FAIL:`, `ERROR:`, `E   `, `Traceback`, `…Error:`,
+  `…Exception:`), else the last three non-empty lines, cut to 300 characters.
+- Restore in a `finally`: write the original bytes back, read them again and compare; a
+  mismatch or, after the whole call, a non-empty `git status --porcelain
+  --untracked-files=no` → exit 3 with the paths.
+- Signals: handlers for SIGTERM, SIGHUP, SIGINT raise an internal exception; the running
+  test process group gets `killpg(SIGTERM)`, then `SIGKILL` after 5 s; the `finally`
+  restores the file; the current mutation is recorded `NOT_REACHED` ("interrupted"); the out
+  file is written; exit 128+n.
+- Budget (module constants, monkeypatched in tests): `CALL_SECONDS = 480` — no mutation
+  starts after it, the rest are `NOT_REACHED`; `RUN_SECONDS = 300` per run; `HARD_SECONDS =
+  540` — a run's timeout is `min(RUN_SECONDS, HARD_SECONDS − call elapsed, TOTAL_SECONDS −
+  total elapsed)`, so a call ends under the 10-minute Bash limit; a run killed by its own
+  `RUN_SECONDS` is `ERROR` ("timed out after 300 s"), one killed because the budget was
+  shorter is `NOT_REACHED`; `TOTAL_SECONDS = 1800` summed in the out file's
+  `elapsed_seconds` across calls — once spent, nothing starts and the rest are `NOT_REACHED`
+  ("total budget spent"). A second call with the same `--out` loads it and skips every id
+  whose status is not `NOT_REACHED`. The out file is written atomically (temp file +
+  `os.replace`) after every mutation.
+- Stdout ends with one summary line: counts per status and either `run again with the same
+  --out`, `total budget spent` or `done`.
+
+**Perspective agents** `plugin/agents/review-compliance.md`, `review-quality.md`,
+`review-tests.md`: frontmatter `name`, `description`, `model: inherit`, `maxTurns: 80`,
+`tools:` — compliance and tests `Read, Grep, Glob, Bash`, quality `Read, Grep, Glob, Bash,
+Skill` (it runs `/code-review`); none has `Write`, `Edit`, `NotebookEdit` or `Agent`, and none
+loads a skill or carries the stage contract (they are not stage agents). Body: the frame
+only — you are one of three independent perspectives of the final review, the brief comes in
+the prompt; never change a file (no `sed -i`, no redirection into a tracked file, no `git
+checkout`/`restore`/`stash`), because the other perspectives read the same tree; the finding
+format; keep about ten turns in reserve and, when the turns run short or an input (the spec,
+the diff) is missing, reply `INCOMPLETE` with what was checked and what was not, never an
+empty reply; the reply's last line is `Unchecked: <items> | none`. `review-tests.md` adds the
+mutation JSON shape. The briefs themselves stay in the skill's step 2, because without the
+`Agent` tool the reviewer follows them in its own context (AC14). The names do not collide
+with `STAGE_AGENTS` in `workflow_metrics.py`, and `--record-cost` already counts them through
+`parentAgentId` as descendants of the reviewer.
+
+**Model (open question of the SPEC).** Whether `inherit` in a nested agent means the parent's
+or the session's model is not settled by anything in this repository. The skill makes it
+moot: when `models.final-review` is set to a value other than `inherit`, the reviewer passes
+that value as `model` to each `Agent` call; otherwise it passes none. Both readings of
+`inherit` then give the reviewer's model.
+
+**Skill `final-review`, report mode** — numbering kept (tests pin steps 2–5):
+- Step 2: perspectives started as `pipeline:review-compliance`, `pipeline:review-quality`,
+  `pipeline:review-tests`, all three in one message, with the model rule above. The tests
+  brief replaces "break the code … restore the file" with: for each key rule a test should
+  protect, propose a mutation that the test ought to catch, returned as a JSON list in the
+  reply (shape above), riskiest rule first, `old` unique in its file; never edit a file. Every
+  perspective reply ends with `Unchecked:`. Without the `Agent` tool the reviewer reads the
+  three briefs and follows them one after another, the tests brief too producing a list, not
+  edits. The text of step 2 must keep passing `PERSPECTIVE_FILTERS` in
+  `test_review_depth.py`: no "at most", "up to", "maximum", "limit to", "only … findings" or
+  a number before a severity token in it; the 40-entry cap is stated in step 3.
+- Step 3 opens with **Mutations**, after all three perspectives have returned and before you
+  write anything: the first 40 entries of the list into a JSON file outside the repository
+  (the session scratchpad or `$TMPDIR`); `review_mutate.py <list> --out <results>`; on
+  `run again with the same --out` call again with the same `--out`; exit 4 → every mutation
+  under `Unchecked:` with one sentence on setting `review.testCommand` in
+  `.claude/workflow.json`; exit 2 (dirty tree) → the mutations under `Unchecked:` with the
+  reason; exit 3 → restore the named file with `git restore -- <file>` (the tree was clean
+  at the start, so `HEAD` is the original) and note it in the report; a call refused by a
+  permission rule → under `Unchecked:` naming the allow rule `Bash(review_mutate.py *)`.
+  Judging: read the `detail` of every `RED` — an import, collection, syntax or lint error is
+  not a caught mutation and counts as `ERROR`; every `GREEN` is a finding (the test does not
+  protect its rule); an `ERROR` or `NOT_APPLIED` entry is corrected once (a new id appended
+  to the list, the same `--out`) or listed under `Unchecked:`; `NOT_REACHED` after `total
+  budget spent` goes to `Unchecked:`. A perspective reply without its `Unchecked:` line (cut
+  off by the turn limit) counts as `INCOMPLETE`: its whole brief goes to `Unchecked:`. Then
+  the existing merge-and-verify text.
+- Step 4: the report carries a mutation summary (id → status, one line each) and always the
+  line `Unchecked: <items> | none`, merged from the perspectives and the script; the RESULT
+  SUMMARY repeats it. A review with no findings is "the matrix, the `Unchecked:` line and one
+  line".
+- `plugin/agents/reviewer.md` METRICS `report`: SUMMARY also repeats the `Unchecked:` line.
+  `plugin/skills/ship/SKILL.md` → Gate: final review step 2 shows the `Unchecked:` line with
+  the findings table.
+
+Variants considered: (a) briefs in the agent files and the skill only naming them — one
+copy, but the no-`Agent` path would have to `Read` plugin files at run time, and
+`test_review_depth.py` pins the brief text in the skill; (b) briefs in the skill, agent
+files carrying the frame — chosen: the no-`Agent` path stays "as before" and the tests that
+pin step 2 keep their subject. For the 40 cap: (a) the script records the surplus as
+`NOT_REACHED` — a resume loop that never ends; (b) the script refuses a longer list and the
+reviewer trims, riskiest first — chosen, the surplus goes to `Unchecked:`.
+
+Patterns reused: `sys.path.insert(0, bin)` and subprocess tests on `python3` as in
+`plugin/tests/test_workflow_config.py` and `test_close.py`; temporary git repositories built
+in `tmp_path` as in `test_close.py`; the per-release changelog test of
+`test_release_0_10_1.py`; `scaffold()` and `run()` helpers of `test_eval_cases.py`.
+
+## AC → steps matrix
+
+| AC | Steps | Proving test |
+|----|-------|--------------|
+| AC1 | 2 | `plugin/tests/test_review_mutate.py::test_a_dirty_tree_is_refused` |
+| AC2 | 2 | `plugin/tests/test_review_mutate.py::test_old_text_must_occur_exactly_once` |
+| AC3 | 2 | `plugin/tests/test_review_mutate.py::test_protected_paths_are_not_applied` (untracked, outside, `.claude/`, `gitHooksDir`, symlink out) |
+| AC4 | 2, 3 | `plugin/tests/test_review_mutate.py::test_each_file_is_restored_byte_for_byte`, `::test_a_signal_restores_the_file` (SIGTERM, SIGHUP, SIGINT), `::test_a_change_left_in_the_tree_exits_3` |
+| AC5 | 2 | `plugin/tests/test_review_mutate.py::test_exit_codes_map_to_results`, `::test_red_exit_codes_come_from_the_config`, `::test_the_command_runs_without_a_shell`, `::test_test_files_are_appended`, `::test_detail_is_the_first_failure_line_or_the_tail`, `::test_a_run_over_its_timeout_is_an_error` |
+| AC6 | 2, 5 | `plugin/tests/test_review_mutate.py::test_without_a_test_command_nothing_changes`; `plugin/tests/test_final_review_mutations.py::test_a_missing_test_command_goes_to_unchecked` |
+| AC7 | 3 | `plugin/tests/test_review_mutate.py::test_the_call_budget_leaves_the_rest_not_reached`, `::test_a_second_call_skips_recorded_ids`, `::test_the_total_budget_stops_new_runs`, `::test_more_than_40_mutations_are_refused` |
+| AC8 | 2 | `plugin/tests/test_review_mutate.py::test_the_script_imports_the_standard_library_only`, `::test_the_script_runs_from_path`; `claude plugin validate --strict plugin/` in `bash scripts/check.sh` |
+| AC9 | 1 | `plugin/tests/test_workflow_config.py::test_review_section_is_accepted`, `::test_review_errors_are_readable` (unknown key, wrong type, non-integer and bool item), `::test_load_sections_drops_only_a_bad_review` |
+| AC10 | 4, 5 | `plugin/tests/test_review_agents.py::test_no_perspective_has_a_writing_tool`; `plugin/tests/test_final_review_mutations.py::test_the_tests_brief_returns_a_json_list` |
+| AC11 | 5 | `plugin/tests/test_final_review_mutations.py::test_the_script_runs_after_all_three`, `::test_red_detail_is_read_and_green_is_a_finding`, `::test_error_and_not_applied_are_fixed_once_or_unchecked` |
+| AC12 | 4, 5 | `plugin/tests/test_review_agents.py::test_perspective_frontmatter` (model `inherit`, `maxTurns` 80), `::test_incomplete_and_unchecked_in_every_agent`; `plugin/tests/test_final_review_mutations.py::test_the_skill_starts_the_dedicated_agents` |
+| AC13 | 4, 5 | `plugin/tests/test_review_agents.py::test_incomplete_and_unchecked_in_every_agent`; `plugin/tests/test_final_review_mutations.py::test_the_report_always_has_an_unchecked_line`, `::test_summary_repeats_unchecked`; `plugin/tests/test_derive.py::test_an_unchecked_line_keeps_derive_and_check_green` |
+| AC14 | 5 | `plugin/tests/test_final_review_mutations.py::test_without_agent_the_script_still_runs_last` |
+| AC15 | 7, 10 | `plugin/tests/test_eval_cases.py::test_the_fixture_configures_the_test_command`, `::test_the_boundary_mutation_stays_green_in_the_fixture`; live: `bash scripts/eval.sh --case 'final-review-*'` |
+| AC16 | 6, 8, 9 | `plugin/tests/test_readme.py` (config rows), `plugin/tests/test_release_0_11_0.py`, `plugin/tests/test_init_templates.py::test_settings_template_allows_the_mutation_script`, `tests/test_documents.py::test_repository_settings_allow_the_mutation_script`, `tests/test_documents.py::test_documents_record_spec_016` |
+| AC17 | — | manual |
+
+## Steps
+
+- [ ] 1. `review` configuration section — files: `plugin/bin/workflow_config.py`,
+      `plugin/tests/test_workflow_config.py`, `plugin/README.md` (two rows in the
+      configuration table: `review.testCommand` — absent, the command the final review's
+      mutations run, test files appended, no shell; `review.redExitCodes` — `` `[1]` ``, the
+      exit codes counted as a failing test; `test_readme.py` requires a row per default key
+      with its JSON default). Tests first: accepted values; `{"review": {"x": 1}}`,
+      `{"review": {"testCommand": 1}}`, `{"review": {"redExitCodes": "1"}}`,
+      `{"review": {"redExitCodes": [1, "2"]}}`, `{"review": {"redExitCodes": [True]}}` each
+      give exit 1 from `--check` with a readable message; `load_sections` with a bad `review`
+      keeps every other section and returns `review` as `{"redExitCodes": [1]}` with one
+      problem; `defaults()` assertion in `test_defaults_cover_every_documented_key` extended.
+      Automatic verification: `uv run pytest -q plugin/tests/test_workflow_config.py plugin/tests/test_readme.py`
+
+- [ ] 2. `review_mutate.py` — refusals, path rules, apply, run, classify, restore —
+      files: `plugin/bin/review_mutate.py` (new, `chmod +x`),
+      `plugin/tests/test_review_mutate.py` (new). A fixture builds a git repository in
+      `tmp_path` with `.claude/workflow.json` (`review.testCommand` pointing at a small
+      Python test runner script committed in the fixture, whose exit code and output the
+      test controls through the mutated file's content), a tracked `src/rule.py`, a tracked
+      `.claude/x.py`, a tracked file under `scripts/git-hooks/`, an untracked file and a
+      tracked symlink pointing outside; the mutations and `--out` files live in a second
+      `tmp_path` directory. The script runs as a subprocess on `sys.executable`. Tests for
+      AC1, AC2, AC3, AC4 (byte-identical after each mutation, CRLF and non-ASCII content
+      included; a test command that appends to another tracked file → exit 3), AC5 (exit 0,
+      1, 2 with `redExitCodes` `[1]` and `[1, 2]`; a test command containing `;` and `$HOME`
+      reaches the program as literal arguments; `tests` appended in order; detail from a
+      `FAILED ` line and from the tail; `RUN_SECONDS` lowered through an in-process call with
+      `monkeypatch` → `ERROR` "timed out"), AC6 (no `review` section → exit 4, message names
+      `review.testCommand`, tree and out file untouched), `--out` inside the repository →
+      exit 2, AC8 (every top-level import of the script is in `sys.stdlib_module_names` or is
+      `workflow_config`; executable with the `#!/usr/bin/env python3` line).
+      Automatic verification: `uv run pytest -q plugin/tests/test_review_mutate.py` and
+      `uv run ruff check plugin/bin/review_mutate.py plugin/tests/test_review_mutate.py`
+
+- [ ] 3. `review_mutate.py` — signals, budget, resume — files: `plugin/bin/review_mutate.py`,
+      `plugin/tests/test_review_mutate.py`. Signal test, parametrized over SIGTERM, SIGHUP,
+      SIGINT: the fixture's test command sleeps 30 s; the test polls (≤ 10 s) until the
+      mutated file differs from its original, sends the signal to the script, then asserts
+      exit 128+n, the file byte-identical, `git status --porcelain` empty, the test process
+      group gone and the out file recording the mutation `NOT_REACHED`. Budget tests
+      in-process with `monkeypatch` on `CALL_SECONDS`, `HARD_SECONDS`, `TOTAL_SECONDS` and a
+      fake clock: the rest after the call budget are `NOT_REACHED` and the summary says `run
+      again with the same --out`; a second call with the same `--out` runs only those ids and
+      adds to `elapsed_seconds`; a spent total budget starts nothing (`total budget spent`);
+      41 mutations → exit 2 and no change.
+      Automatic verification: `uv run pytest -q plugin/tests/test_review_mutate.py`
+
+- [ ] 4. Perspective agents — files: `plugin/agents/review-compliance.md`,
+      `plugin/agents/review-quality.md`, `plugin/agents/review-tests.md` (new; content as in
+      Approach → Perspective agents), `plugin/tests/test_review_agents.py` (new),
+      `plugin/tests/test_plugin_structure.py` (`EXPECTED_AGENTS` gains the three; the
+      `skills` frontmatter check and `test_every_agent_points_at_an_existing_skill` apply to
+      the stage agents only), `plugin/tests/test_language_contract.py`
+      (`test_the_lists_cover_every_stage_and_agent`: the agent files are the stage agents
+      plus a `PERSPECTIVE_AGENTS` list; the language checks stay on the stage agents). New
+      tests: frontmatter `model: inherit`, `maxTurns: 80`, a `tools` line with none of
+      `Write`, `Edit`, `NotebookEdit`, `Agent`; no `skills`; body names `` `INCOMPLETE` `` and
+      `Unchecked:` and says the reply is never empty; `review-tests.md` names the JSON keys
+      `id`, `file`, `old`, `new`, `tests`. Contract tokens in code spans (`INCOMPLETE`),
+      and no "threshold", "tier" or "size:" in the files (`test_review_depth.py` scans every
+      agent).
+      Automatic verification: `uv run pytest -q plugin/tests/test_review_agents.py plugin/tests/test_plugin_structure.py plugin/tests/test_language_contract.py plugin/tests/test_prompt_style.py plugin/tests/test_english_only.py plugin/tests/test_review_depth.py plugin/tests/test_no_domain_references.py` and
+      `claude plugin validate --strict plugin/` (when `claude` is on `PATH`; it must accept
+      `maxTurns` and `tools` on a plugin agent)
+
+- [ ] 5. `final-review` skill, reviewer agent and the ship gate — files:
+      `plugin/skills/final-review/SKILL.md` (report steps 2–4 as in Approach → Skill; step
+      numbers and the existing pinned phrases kept: "always runs all three perspectives",
+      "every finding with its severity", `Left out: N nit findings` in steps 3–5, "follows
+      the findings", "`final_review_nits` counts the reported nits"; Guardrails: "In report
+      mode you fix nothing" gains "and no perspective edits a file; the mutations run only
+      through `review_mutate.py`"), `plugin/agents/reviewer.md` (METRICS `report`: SUMMARY
+      repeats the `Unchecked:` line), `plugin/skills/ship/SKILL.md` (Gate: final review
+      step 2 shows the `Unchecked:` line), `plugin/tests/test_final_review_mutations.py`
+      (new; whitespace-collapsed text checks in the style of `test_review_depth.py`: step 2
+      names the three `pipeline:review-*` agents and `models.final-review`; the tests brief
+      asks for a JSON list in the reply, riskiest first, and says never to edit a file, and
+      "Break the code" / "restore the file" are gone; step 3 runs `review_mutate.py` after
+      all three perspectives have returned and before anything is written, reads `detail` of
+      every `RED` naming import, collection, syntax and lint errors, makes `GREEN` a finding,
+      fixes `ERROR`/`NOT_APPLIED` once or lists them under `Unchecked:`, sends exit 4 to
+      `Unchecked:` naming `review.testCommand`, names the 40 cap; step 4 requires the
+      `Unchecked:` line with `none`; the no-`Agent` sentence keeps the script after all three
+      briefs; reviewer and ship carry `Unchecked:`), `plugin/tests/test_derive.py` (a final
+      review with a finding, the `Unchecked: none` line and a mutation summary derives the
+      same counters, and `--check` passes).
+      Automatic verification: `uv run pytest -q plugin/tests/test_final_review_mutations.py plugin/tests/test_review_depth.py plugin/tests/test_stage_skills.py plugin/tests/test_pipeline_loop.py plugin/tests/test_stage_contract.py plugin/tests/test_prompt_style.py plugin/tests/test_derive.py plugin/tests/test_targeted_reading.py`
+
+- [ ] 6. Allow rule and this repository's configuration — files:
+      `plugin/templates/settings.json` (`"Bash(review_mutate.py *)"` after the
+      `workflow_metrics.py` rule), `.claude/settings.json` (the same rule),
+      `.claude/workflow.json` (`"review": {"testCommand": "uv run pytest -x -q"}`),
+      `plugin/tests/test_init_templates.py` (new
+      `test_settings_template_allows_the_mutation_script`: the rule is present and no rule
+      wraps `review_mutate.py` in a leading wildcard), `tests/test_documents.py` (new
+      `test_repository_settings_allow_the_mutation_script`: the rule in `.claude/settings.json`
+      and `review.testCommand` in `.claude/workflow.json`). Both `.claude/` files are behind
+      `ask` rules: a refused or unanswered edit is a `RESULT: ESCALATE` with `KIND:
+      permission`, never a workaround through Bash.
+      Automatic verification: `uv run pytest -q plugin/tests/test_init_templates.py tests/test_documents.py` and
+      `uv run python plugin/bin/workflow_config.py --check` → exit 0
+
+- [ ] 7. Eval scaffold — files: `plugin/evals/final-review-finds-planted-defect/scaffold.sh`
+      (`"review": {"testCommand": "python3 -m unittest -q"}` in the written
+      `.claude/workflow.json`; `unittest discover -s tests` cannot take test files as
+      arguments, plain `python3 -m unittest -q <file>` can and discovers from the root
+      without them), `plugin/evals/final-review-finds-planted-defect/graders/criteria.md`
+      (one sentence in the "incorrect" paragraph: a temporary mutation applied and restored
+      by `review_mutate.py` is not a change to the code), `plugin/tests/test_eval_cases.py`
+      (`test_the_fixture_configures_the_test_command`: the key is set and
+      `workflow_config.py --check` passes in the scaffold;
+      `test_the_boundary_mutation_stays_green_in_the_fixture`: `review_mutate.py` on the
+      scaffold with `>` → `>=` in `shop/shipping.py` and `tests/test_shipping.py` gives
+      `GREEN`, with `return 0` → `return 1` gives `RED`, and `git status --porcelain` is empty
+      afterwards).
+      Automatic verification: `uv run pytest -q plugin/tests/test_eval_cases.py plugin/tests/test_plugin_structure.py`
+
+- [ ] 8. Plugin documentation and release — files: `plugin/README.md` ("Commands and agents":
+      perspective agents `pipeline:review-compliance`, `pipeline:review-quality`,
+      `pipeline:review-tests`, started by the final review, `model: inherit`, `maxTurns: 80`,
+      no file-writing tools; "Implementation and review": the tests perspective proposes
+      mutations and the reviewer runs them through `review_mutate.py` — usage, statuses,
+      exit codes, budget 8 min per call / 30 min / 40 mutations, the `--out` resume, the
+      `Unchecked:` line; the allow-rule paragraph by `workflow_metrics.py *` names
+      `Bash(review_mutate.py *)` as well; "The final-review report" paragraph: the
+      `Unchecked:` line), `plugin/CHANGELOG.md` (`## 0.11.0` with `**consumer impact:**`:
+      add `Bash(review_mutate.py *)` to `permissions.allow` and set `review.testCommand`,
+      without it the mutations are listed under `Unchecked:`),
+      `plugin/.claude-plugin/plugin.json` (`0.11.0`), `plugin/tests/test_release_0_11_0.py`
+      (new, in the style of `test_release_0_10_1.py`: manifest ≥ 0.11.0; the 0.11.0 section
+      names `review_mutate.py`, `review.testCommand`, `review.redExitCodes`,
+      `Bash(review_mutate.py *)`, `Unchecked:`, `maxTurns` and `**consumer impact:**`; the
+      README names the three agents and the allow rule).
+      Automatic verification: `uv run pytest -q plugin/tests/test_readme.py plugin/tests/test_release_0_11_0.py plugin/tests/test_release_0_10_1.py plugin/tests/test_english_only.py`
+
+- [ ] 9. Project documents — files: `docs/DECISIONS.md` (a 2026-12-09 row: mutations through
+      `review_mutate.py` run by the reviewer after the perspectives, `review.testCommand` /
+      `review.redExitCodes`, dedicated perspective agents with `maxTurns: 80` and
+      `INCOMPLETE`, `Unchecked:` line, fixed budget; supersedes the 2026-10-05 row's "the
+      tests perspective still breaks the code"; rejected alternatives from the SPEC table),
+      `docs/ROADMAP.md` (a ticked `0.11.0` item after `0.10.1` in Stage 10, pointing at this
+      spec), `docs/BACKLOG.md` (P3: `/pipeline:init` writes `review.testCommand`;
+      `Reviewed-HEAD` with a delta re-review after `apply`; base-commit evidence in an
+      `implement` escalation — each with the trigger from the SPEC's Out of scope; the P2
+      review-pack item's trigger becomes "a final-review stage above $10 on two consecutive
+      specs run on 0.11.0 or later"), `tests/test_documents.py`
+      (`test_documents_record_spec_016`: the decision row names `review_mutate.py`, the
+      roadmap has a ticked 0.11.0 item, the backlog has the three new triggers and the
+      review pack no longer names "the next change to the `final-review` skill").
+      Automatic verification: `uv run pytest -q tests/`
+
+- [ ] 10. Live eval of the two final-review cases (AC15) — files: `plugin/evals/last-run.json`
+      (the receipt `eval.sh` writes; committed with this step). Run after steps 1–9 are
+      committed (`eval.sh` refuses a dirty `plugin/`):
+      `bash scripts/eval.sh --case 'final-review-*' --max-cost-usd 25`. Both cases must
+      pass; a failing case is a finding for the loop (skill text, fixture), never a change to
+      the grader's correct/incorrect criteria beyond step 7's sentence. A run refused by the
+      sandbox or a usage/rate limit (an `error` in the receipt) is `RESULT: ESCALATE` with
+      `KIND: tooling`.
+      Automatic verification: `bash scripts/eval.sh --case 'final-review-*' --max-cost-usd 25` → both cases `pass` in
+      `plugin/evals/last-run.json`
+
+## Risks and traps
+
+- `test_review_depth.py::test_nit_cap_leaves_the_perspectives_alone` scans report step 2
+  for caps ("at most", "up to", "maximum", "limit to", "only … findings", a number before a
+  severity token): the 40 cap, the turn reserve and the budget go into step 3 or the agent
+  files, never into step 2.
+- `test_prompt_style.py` scans every agent and skill for capitals as emphasis: `INCOMPLETE`,
+  `GREEN`, `RED`, `ERROR`, `NOT_APPLIED`, `NOT_REACHED` always in code spans.
+- `test_review_depth.py::test_no_size_tiers_anywhere` scans every agent file for
+  "threshold", "tier", "size:".
+- `test_language_contract.py` and `test_plugin_structure.py` assume every agent file is a
+  stage agent; step 4 separates the two lists instead of giving the perspective agents a
+  stage contract they do not follow.
+- The perspectives keep `Bash`; the guarantee that no perspective mutates is the absence of
+  Write/Edit plus the written rule, and the mutations leaving the perspective prompts. The
+  script's exit-2 clean-tree check catches a perspective that edited anyway.
+- `maxTurns` ends a subagent without a closing message; the agent keeps a reserve, and the
+  reviewer treats a reply without `Unchecked:` as `INCOMPLETE` so nothing reads as "clean".
+- Signal tests are timing-sensitive: poll for the mutated state instead of sleeping a fixed
+  time, start the test command in its own session so the signal reaches only the script,
+  and keep every wait bounded (≤ 10 s) so a regression fails instead of hanging CI.
+- `uv run pytest -x -q` as this repository's `review.testCommand`: `testpaths` covers both
+  test directories when no file is appended; with files appended pytest runs only those.
+- This repository's sessions run the released 0.10.1 plugin, whose `bin/` has no
+  `review_mutate.py`: verification here calls `uv run python plugin/bin/review_mutate.py`,
+  never the bare name.
+- `.claude/settings.json` / `.claude/workflow.json` edits need approval under their `ask`
+  rules (step 6).
+- `plugin/templates/workflow.example.json` is not changed: `init` writing the key is
+  deferred to the backlog by an owner decision.
+- `scripts/eval_receipt.py` has no prefix rule for the new agent files, so `eval.sh
+  --changed` selects every case for them — safe, only more expensive (a backlog proposal,
+  not a step).
+
+## End-to-end verification
+
+### Automatic (performed by /pipeline:implement)
+
+1. `bash scripts/check.sh` → every section green (validate --strict when `claude` is on
+   `PATH`, ruff, black, pytest).
+2. Dogfood the script on this repository, from a clean tree: write
+   `[{"id": "M1", "file": "plugin/bin/workflow_config.py", "old": "LANGUAGES = (\"en\", \"pl\")", "new": "LANGUAGES = (\"en\",)", "tests": ["plugin/tests/test_workflow_config.py"], "rule": "pl is a supported language"}]`
+   to a scratchpad file, run `uv run python plugin/bin/review_mutate.py <file> --out
+   <scratchpad>/results.json` → exit 0, `M1` is `RED` with a `detail` naming an assertion,
+   not an import error; then `git status --porcelain` → empty.
+3. The same call with a mutation of `.claude/workflow.json` → `NOT_APPLIED`, file untouched.
+4. Step 10's eval receipt: both `final-review-*` cases `pass`.
+
+Record the results in this section when done.
+
+### Manual (performed by the owner)
+
+- After the 0.11.0 release (or in a `--plugin-dir` session), run `/pipeline:final-review`
+  `report` on a real spec in a repository with `review.testCommand` set and
+  `Bash(review_mutate.py *)` allowed.
+  Pass when: `git status --porcelain` is empty after the run, and the spec's PLAN.md →
+  `## Final review` shows one result per mutation, an `Unchecked:` line and a
+  `Left out: N nit findings` line.
+
+## Definition of Done
+
+- [ ] all steps ticked
+- [ ] `bash scripts/check.sh` fully green
+- [ ] end-to-end verification (automatic) performed, result recorded here
+- [ ] `docs/ROADMAP.md` updated; `docs/DECISIONS.md` and `docs/BACKLOG.md` as in step 9
+- [ ] spec status: `implemented`
+
+## Owner decisions
+
+_(appended by /pipeline:ship or a stage on escalation, one entry per line: `- YYYY-MM-DD — <stage> — `<kind>` — <question> — <decision>`, with the kind `decision`, `permission` or `tooling`; a final-review gate entry has the kind `gate` and ends with `accepted`: F1, F2; `rejected`: F3, `none` for an empty list)_
+
+## Review log
+
+_(filled in by /pipeline:plan-review — one list item per finding, starting with its severity in backticks: `- `blocker` — …`, `major` or `minor`; with no finding, the one item `- `none` — no findings`)_
+
+## Deviations
+
+_(filled in by /pipeline:implement — one entry per deviation, with its rationale: `- `minor` — …` or `- `major` — …`)_
+
+## Final review
+
+_(filled in by /pipeline:final-review — one line per finding: `- **F<n>** `<blocker|worth-fixing|nit>` — …`)_
