@@ -479,11 +479,11 @@ Results (implement, 2026-12-09):
 
 ## Definition of Done
 
-- [ ] all steps ticked
-- [ ] `bash scripts/check.sh` fully green
-- [ ] end-to-end verification (automatic) performed, result recorded here
-- [ ] `docs/ROADMAP.md` updated; `docs/DECISIONS.md` and `docs/BACKLOG.md` as in step 9
-- [ ] spec status: `implemented`
+- [x] all steps ticked
+- [x] `bash scripts/check.sh` fully green
+- [x] end-to-end verification (automatic) performed, result recorded here
+- [x] `docs/ROADMAP.md` updated; `docs/DECISIONS.md` and `docs/BACKLOG.md` as in step 9
+- [x] spec status: `implemented`
 
 ## Owner decisions
 

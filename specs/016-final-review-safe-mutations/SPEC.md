@@ -1,19 +1,24 @@
 ---
-status: plan-approved
+status: implemented
 stage_history:
   - "spec-draft — 2026-12-09"
   - "spec-ready — 2026-12-09"
   - "plan-draft — 2026-12-09"
   - "plan-approved — 2026-12-09"
+  - "implemented — 2026-12-09"
 metrics:
   started_at: 2026-12-09T14:59
   plan_steps: 10
   plan_changes: 8
-  escalations: 0
+  escalations: 1
   escalations_permission: 0
-  escalations_tooling: 0
+  escalations_tooling: 1
   plan_review_blockers: 0
   plan_review_majors: 4
+  implement_steps: 10
+  implement_iterations: 5
+  deviations_minor: 3
+  deviations_major: 0
 ---
 
 # SPEC 016 — final-review-safe-mutations
