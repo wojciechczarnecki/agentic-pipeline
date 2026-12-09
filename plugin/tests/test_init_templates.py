@@ -264,6 +264,14 @@ def test_settings_template_allows_the_metrics_checker():
     assert not any(rule.startswith("Bash(python3 *") for rule in allow), allow
 
 
+# SPEC 016, AC16: the final review runs `review_mutate.py` by name from a subagent that cannot
+# answer a prompt, so the rule is a prefix like the metrics checker's.
+def test_settings_template_allows_the_mutation_script():
+    allow = json.loads((TEMPLATES / "settings.json").read_text())["permissions"]["allow"]
+    assert "Bash(review_mutate.py *)" in allow, allow
+    assert not any("*review_mutate.py" in rule for rule in allow), allow
+
+
 # Stages read their templates and the section map from the plugin at run time (SPEC 007,
 # AC6); a stage subagent cannot answer the prompt, so the rule is allowed up front, spelled
 # with the same marketplace placeholder init fills in for `extraKnownMarketplaces`.

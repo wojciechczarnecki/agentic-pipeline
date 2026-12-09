@@ -24,5 +24,8 @@
   "language": "en",
   "models": {
     "implement": "sonnet"
+  },
+  "review": {
+    "testCommand": "uv run pytest -x -q"
   }
 }

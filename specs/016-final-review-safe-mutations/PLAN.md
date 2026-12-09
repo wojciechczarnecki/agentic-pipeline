@@ -319,7 +319,7 @@ in `tmp_path` as in `test_close.py`; the per-release changelog test of
       are written and run red before the skill, agent and ship text changes.
       Automatic verification: `uv run pytest -q plugin/tests/test_final_review_mutations.py plugin/tests/test_review_depth.py plugin/tests/test_stage_skills.py plugin/tests/test_pipeline_loop.py plugin/tests/test_stage_contract.py plugin/tests/test_prompt_style.py plugin/tests/test_derive.py plugin/tests/test_targeted_reading.py` `iterations: 2`
 
-- [ ] 6. Allow rule and this repository's configuration — files:
+- [x] 6. Allow rule and this repository's configuration — files:
       `plugin/templates/settings.json` (`"Bash(review_mutate.py *)"` after the
       `workflow_metrics.py` rule), `.claude/settings.json` (the same rule),
       `.claude/workflow.json` (`"review": {"testCommand": "uv run pytest -x -q"}`),
@@ -332,7 +332,7 @@ in `tmp_path` as in `test_close.py`; the per-release changelog test of
       `ask` rules: a refused or unanswered edit is a `RESULT: ESCALATE` with `KIND:
       permission`, never a workaround through Bash.
       Automatic verification: `uv run pytest -q plugin/tests/test_init_templates.py tests/test_documents.py` and
-      `uv run python plugin/bin/workflow_config.py --check` → exit 0
+      `uv run python plugin/bin/workflow_config.py --check` → exit 0 `iterations: 0`
 
 - [ ] 7. Eval scaffold — files: `plugin/evals/final-review-finds-planted-defect/scaffold.sh`
       (`"review": {"testCommand": "python3 -m unittest -q"}` in the written

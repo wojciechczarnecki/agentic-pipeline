@@ -705,3 +705,11 @@ def test_spec_015_decisions_rows():
         ["interpreter", "guardrail", "known limit"],
     ]:
         assert any(all(token in row for token in tokens) for row in rows), tokens
+
+
+# SPEC 016, AC16: this repository allows the mutation script and configures its test command.
+def test_repository_settings_allow_the_mutation_script():
+    settings = json.loads((ROOT / ".claude" / "settings.json").read_text())
+    assert "Bash(review_mutate.py *)" in settings["permissions"]["allow"]
+    config = json.loads((ROOT / ".claude" / "workflow.json").read_text())
+    assert config["review"]["testCommand"] == "uv run pytest -x -q"
