@@ -486,6 +486,8 @@ Results (implement, 2026-12-09):
 
 _(appended by /pipeline:ship or a stage on escalation, one entry per line: `- YYYY-MM-DD — <stage> — `<kind>` — <question> — <decision>`, with the kind `decision`, `permission` or `tooling`; a final-review gate entry has the kind `gate` and ends with `accepted`: F1, F2; `rejected`: F3, `none` for an empty list)_
 
+- 2026-12-09 — implement — `tooling` — step 10's live eval cannot run: `scripts/eval.sh` needs `socat`, which is not installed and needs sudo — the owner installs `socat`; the implementer then runs step 10 (`bash scripts/eval.sh --case 'final-review-*' --max-cost-usd 25`) and finishes the stage
+
 ## Review log
 
 ### 2026-12-09 — plan review
