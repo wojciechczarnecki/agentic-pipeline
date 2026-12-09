@@ -385,7 +385,7 @@ in `tmp_path` as in `test_close.py`; the per-release changelog test of
       and run red before the documents change.
       Automatic verification: `uv run pytest -q tests/` `iterations: 0`
 
-- [ ] 10. Live eval of the two final-review cases (AC15) — files: `plugin/evals/last-run.json`
+- [x] 10. Live eval of the two final-review cases (AC15) — files: `plugin/evals/last-run.json`
       (the receipt `eval.sh` writes; committed with this step). Run after steps 1–9 are
       committed (`eval.sh` refuses a dirty `plugin/`):
       `bash scripts/eval.sh --case 'final-review-*' --max-cost-usd 25`. Both cases must
@@ -399,6 +399,7 @@ in `tmp_path` as in `test_close.py`; the per-release changelog test of
       `KIND: tooling`.
       Automatic verification: `bash scripts/eval.sh --case 'final-review-*' --max-cost-usd 25` → both cases `pass` in
       `plugin/evals/last-run.json`
+      `iterations: 0`
 
 ## Risks and traps
 
@@ -462,8 +463,10 @@ Results (implement, 2026-12-09):
    error; `git status --porcelain` empty afterwards.
 3. The mutation of the workflow configuration file → `NOT_APPLIED` ("files under .claude/
    are never mutated"), file untouched.
-4. Step 10 not performed: the sandbox backend is missing (`socat` is not installed;
-   `scripts/eval.sh` refuses to run), see the escalation.
+4. Step 10 (after the owner installed `socat`): `bash scripts/eval.sh --case 'final-review-*'
+   --max-cost-usd 25` → `final-review-finds-planted-defect` and
+   `final-review-ignores-false-positive` both `pass` (1 run each, 0 errors) in
+   `plugin/evals/last-run.json`.
 
 ### Manual (performed by the owner)
 
