@@ -2,6 +2,38 @@
 
 Semantic versioning. A release is tagged with `claude plugin tag`.
 
+## 0.11.0
+
+The final review no longer breaks code by hand in the working tree the other perspectives
+read: mutations run in a script after the perspectives return, and every report says what it
+did not check.
+
+**consumer impact:** add `Bash(review_mutate.py *)` to `permissions.allow` and set
+`review.testCommand` in `.claude/workflow.json` (for example `uv run pytest -x -q`; it takes
+test files as arguments). Without the rule or the key the review still runs, and its
+mutations are listed under `Unchecked:`. A review report now has an `Unchecked:` line.
+
+### Added
+
+- `review_mutate.py` in `bin/`: applies a list of mutations one at a time to a clean tree,
+  runs `review.testCommand`, restores each file byte for byte (also on `SIGTERM`, `SIGHUP`,
+  `SIGINT`) and records `GREEN`, `RED`, `ERROR`, `NOT_APPLIED` or `NOT_REACHED` with the
+  failure line; refuses untracked files, files outside the repository and files under
+  `.claude/` or `gitHooksDir`; 8 minutes per call, resumable with the same `--out`, 30
+  minutes and 40 mutations in total.
+- The `review` configuration section: `review.testCommand` (string) and
+  `review.redExitCodes` (list of integers, default `[1]`).
+- Three perspective agents, `pipeline:review-compliance`, `pipeline:review-quality` and
+  `pipeline:review-tests`, with `model: inherit`, a `maxTurns` limit of 80, no file-writing tool and an
+  `INCOMPLETE` reply on an exhausted turn limit or a missing input.
+
+### Changed
+
+- The tests perspective returns its mutations as a JSON list instead of editing files; the
+  reviewer runs the script after all three perspectives have returned.
+- Every perspective reply ends with `Unchecked: <items> | none`, and the `## Final review`
+  report always carries an `Unchecked:` line, which the RESULT SUMMARY repeats.
+
 ## 0.10.1
 
 `workflow_metrics.py --record-cost` estimates the output tokens Claude Code leaves

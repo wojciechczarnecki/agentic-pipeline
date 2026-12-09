@@ -36,6 +36,13 @@ directory to the first feature.
 Stage agents (launched by `/pipeline:ship`): `pipeline:planner`,
 `pipeline:plan-reviewer`, `pipeline:implementer`, `pipeline:reviewer`.
 
+Perspective agents (launched by the final review's `reviewer`, three at once):
+`pipeline:review-compliance`, `pipeline:review-quality`, `pipeline:review-tests`. Each has
+`model: inherit`, `maxTurns: 80` and no file-writing tool (no `Write`, `Edit`,
+`NotebookEdit`), and replies `INCOMPLETE` with what it did not check when it runs out of
+turns or lacks an input, so a perspective is never silently empty. They are not stage
+agents: no skill, no stage contract, no `RESULT` block.
+
 ## Project configuration — `.claude/workflow.json`
 
 The one place where a project describes itself. The file may be missing: then the defaults
@@ -197,7 +204,27 @@ the product change, and `plan-review` checks that order. `implement` keeps it as
 proving test that passes before the change either does not exercise the AC and is rewritten
 until it fails on an assertion about the AC's behaviour, or it shows that the behaviour
 already exists, which is a gap in the SPEC and escalates. The final review's tests
-perspective still proves that tests test something, by breaking the code they cover.
+perspective still proves that tests test something, by mutating the code they cover — but it
+no longer edits files: see "Mutations" below.
+
+**Mutations.** The tests perspective returns a JSON list of mutations (`id` as `M1…Mn`,
+`file`, `old`, `new`, `tests`, `rule`), riskiest first. After all three perspectives have
+returned, the reviewer runs `review_mutate.py <list> --out <results>` (by name through
+`PATH`, behind the allow rule `Bash(review_mutate.py *)`; standard library only). The script
+needs a clean tree; for each mutation it replaces `old` (which must occur exactly once in a
+tracked file that is not under `.claude/` or `gitHooksDir`) with `new`, runs
+`review.testCommand` with the mutation's test files appended, without a shell, and restores
+the file byte for byte, also on `SIGTERM`, `SIGHUP` and `SIGINT`. Each result has a status:
+`GREEN` (exit 0 — the test does not protect its rule, a finding), `RED` (an exit code of
+`review.redExitCodes`, default `[1]` — the reviewer reads the `detail` first, because an
+import, collection, syntax or lint error is not a caught mutation), `ERROR` (any other code
+or a run over 300 s), `NOT_APPLIED` (a refused file or an `old` that is not unique) and
+`NOT_REACHED` (the budget ran out or the call was interrupted). Exit codes: 0 done, 2
+refused (dirty tree, bad input, `--out` inside the repository), 3 a tracked change left
+behind, 4 `review.testCommand` not set, 128+n interrupted by a signal. The budget is 8
+minutes per call (under the 10-minute foreground Bash limit); a second call with the same
+`--out` skips the recorded ids, up to 30 minutes and 40 mutations in total. Without
+`review.testCommand` the mutations are listed under `Unchecked:`, never run by hand.
 
 **Dependencies.** A dependency that the SPEC or the PLAN accepts under `## Owner decisions`
 is added by the implementer itself, and nothing beyond what the change needs. An unaccepted
@@ -218,7 +245,9 @@ the highest risk or maintenance cost; the rest are left out and counted in the s
 `Left out: N nit findings`, which also goes into the RESULT SUMMARY. `final_review_nits`
 counts the reported nits. When the stage has no `Agent` tool, the three perspectives run in
 one context, and the report and its SUMMARY say in one sentence that they are not
-independent. The depth of the plan, its review and the report follows the
+independent. The report always carries a line `Unchecked: <items> | none`, merged from the
+perspectives and the mutation script, which the RESULT SUMMARY repeats. The depth of the
+plan, its review and the report follows the
 change, with no spec-size classes: a section that does not apply gets one line
 `n/a — <reason>`, and small things keep the fast path.
 
@@ -372,8 +401,9 @@ Keys due by status:
 
 A consumer must have the rule `Bash(workflow_metrics.py *)` in `permissions.allow` — a stage
 subagent cannot answer a permission prompt, so without it every `--check`, `--derive` and
-`--close` stalls. `templates/settings.json` carries it for
-new projects. A rule written with `${CLAUDE_PLUGIN_ROOT}` does not work: Claude Code does
+`--close` stalls. The final review calls `review_mutate.py` the same way, so a consumer also
+allows `Bash(review_mutate.py *)`; without it the mutations are listed under `Unchecked:`.
+`templates/settings.json` carries both rules for new projects. A rule written with `${CLAUDE_PLUGIN_ROOT}` does not work: Claude Code does
 not substitute permission rules.
 
 ### Deriving counters (`--derive`)

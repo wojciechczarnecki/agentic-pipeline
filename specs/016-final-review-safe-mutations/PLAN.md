@@ -349,7 +349,7 @@ in `tmp_path` as in `test_close.py`; the per-release changelog test of
       afterwards), both written and run red before the scaffold changes.
       Automatic verification: `uv run pytest -q plugin/tests/test_eval_cases.py plugin/tests/test_plugin_structure.py` `iterations: 0`
 
-- [ ] 8. Plugin documentation and release — files: `plugin/README.md` ("Commands and agents":
+- [x] 8. Plugin documentation and release — files: `plugin/README.md` ("Commands and agents":
       perspective agents `pipeline:review-compliance`, `pipeline:review-quality`,
       `pipeline:review-tests`, started by the final review, `model: inherit`, `maxTurns: 80`,
       no file-writing tools; "Implementation and review": the tests perspective proposes
@@ -366,7 +366,7 @@ in `tmp_path` as in `test_close.py`; the per-release changelog test of
       `Bash(review_mutate.py *)`, `Unchecked:`, `maxTurns` and `**consumer impact:**`; the
       README names the three agents and the allow rule), written and run red before the
       documentation and version change.
-      Automatic verification: `uv run pytest -q plugin/tests/test_readme.py plugin/tests/test_release_0_11_0.py plugin/tests/test_release_0_10_1.py plugin/tests/test_english_only.py`
+      Automatic verification: `uv run pytest -q plugin/tests/test_readme.py plugin/tests/test_release_0_11_0.py plugin/tests/test_release_0_10_1.py plugin/tests/test_english_only.py` `iterations: 1`
 
 - [ ] 9. Project documents — files: `docs/DECISIONS.md` (a 2026-12-09 row: mutations through
       `review_mutate.py` run by the reviewer after the perspectives, `review.testCommand` /
