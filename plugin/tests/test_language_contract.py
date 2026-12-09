@@ -7,6 +7,7 @@ from test_templates_language import section_map
 PLUGIN = Path(__file__).resolve().parents[1]
 STAGE_SKILLS = ["idea", "plan", "plan-review", "implement", "final-review", "ship"]
 AGENTS = ["planner", "plan-reviewer", "implementer", "reviewer"]
+PERSPECTIVE_AGENTS = ["review-compliance", "review-quality", "review-tests"]
 # `init` is the scaffold, not a pipeline stage: it asks for `language` instead of obeying it.
 NOT_STAGES = {"init"}
 
@@ -53,7 +54,8 @@ def test_the_language_block_is_identical_everywhere():
 def test_the_lists_cover_every_stage_and_agent():
     skills = {path.parent.name for path in (PLUGIN / "skills").glob("*/SKILL.md")}
     assert skills - NOT_STAGES == set(STAGE_SKILLS)
-    assert {path.stem for path in (PLUGIN / "agents").glob("*.md")} == set(AGENTS)
+    found = {path.stem for path in (PLUGIN / "agents").glob("*.md")}
+    assert found == set(AGENTS) | set(PERSPECTIVE_AGENTS)
 
 
 @pytest.mark.parametrize("agent", AGENTS)

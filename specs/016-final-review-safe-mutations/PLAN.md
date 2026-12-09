@@ -267,7 +267,7 @@ in `tmp_path` as in `test_close.py`; the per-release changelog test of
       the step 2 script before the signal and budget code is added.
       Automatic verification: `uv run pytest -q plugin/tests/test_review_mutate.py` `iterations: 1`
 
-- [ ] 4. Perspective agents — files: `plugin/agents/review-compliance.md`,
+- [x] 4. Perspective agents — files: `plugin/agents/review-compliance.md`,
       `plugin/agents/review-quality.md`, `plugin/agents/review-tests.md` (new; content as in
       Approach → Perspective agents), `plugin/tests/test_review_agents.py` (new),
       `plugin/tests/test_plugin_structure.py` (`EXPECTED_AGENTS` gains the three; the
@@ -287,7 +287,7 @@ in `tmp_path` as in `test_close.py`; the per-release changelog test of
       the agent files exist.
       Automatic verification: `uv run pytest -q plugin/tests/test_review_agents.py plugin/tests/test_plugin_structure.py plugin/tests/test_language_contract.py plugin/tests/test_prompt_style.py plugin/tests/test_english_only.py plugin/tests/test_review_depth.py plugin/tests/test_no_domain_references.py` and
       `claude plugin validate --strict plugin/` (when `claude` is on `PATH`; it must accept
-      `maxTurns` and `tools` on a plugin agent)
+      `maxTurns` and `tools` on a plugin agent) `iterations: 0`
 
 - [ ] 5. `final-review` skill, reviewer agent and the ship gate — files:
       `plugin/skills/final-review/SKILL.md` (report steps 2–4 as in Approach → Skill; step
