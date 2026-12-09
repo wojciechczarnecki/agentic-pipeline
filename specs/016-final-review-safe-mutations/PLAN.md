@@ -579,3 +579,70 @@ _(filled in by /pipeline:implement — one entry per deviation, with its rationa
 ## Final review
 
 _(filled in by /pipeline:final-review — one line per finding: `- **F<n>** `<blocker|worth-fixing|nit>` — …`)_
+
+### 2026-12-09 — final review (report)
+
+This review ran on the released 0.10.1 plugin, which has no `pipeline:review-*` agents. The
+three perspectives therefore ran as independent general-purpose subagents, started in one
+message with the briefs from this branch's skill; the tests perspective returned a mutation
+list and edited nothing. After all three had returned, the reviewer ran the list through this
+branch's script with `PYTHONDONTWRITEBYTECODE=1 uv run python plugin/bin/review_mutate.py`
+(the variable is set because of F1). `git status --porcelain` was empty afterwards.
+
+AC → evidence:
+
+| AC | Evidence | |
+|---|---|---|
+| AC1 | `review_mutate.py` `main` dirty check; `test_review_mutate.py::test_a_dirty_tree_is_refused`; mutation M7 `RED` | ok |
+| AC2 | `refusal()` count check; `::test_old_text_must_occur_exactly_once` | ok |
+| AC3 | `refusal()`; `::test_protected_paths_are_not_applied`, `::test_bad_test_arguments_are_not_applied`; M3 and M4 `RED`, M5 `GREEN` (F6); a directory or glob `file` crashes instead of being refused (F3) | partial |
+| AC4 | `mutate_one` `finally`, signal handlers, exit 3; `::test_each_file_is_restored_byte_for_byte`, `::test_a_signal_restores_the_file`, `::test_a_change_left_in_the_tree_exits_3`; M1 and M2 `RED`; the restored bytes leave a stale bytecode cache in use (F1) | partial |
+| AC5 | `run_tests`, `summarise`, `shlex.split`; the seven named tests; M12 and M13 `RED`, M14 `GREEN` (F12) | ok |
+| AC6 | exit 4; `::test_without_a_test_command_nothing_changes`, `test_final_review_mutations.py::test_a_missing_test_command_goes_to_unchecked` | ok |
+| AC7 | budget constants, `pending_ids`; the budget, resume and 41-entry tests; M9 and M11 `RED`, M10 `GREEN` (F8); resume matches ids only (F2) | partial |
+| AC8 | `::test_the_script_imports_the_standard_library_only`, `::test_the_script_runs_from_path`; `validate --strict` is red only on the `bin/` warning, which `main` has too | ok |
+| AC9 | `workflow_config.py` `SCHEMA` and `check_list`; the review tests in `test_workflow_config.py`; M15 `RED` | ok |
+| AC10 | agent `tools` lines; `test_review_agents.py::test_no_perspective_has_a_writing_tool`, `test_final_review_mutations.py::test_the_brief_of_tests_returns_a_json_list`, `test_pipeline_loop.py::test_final_review_tests_propose_mutations` | ok |
+| AC11 | `SKILL.md` step 3; the step-3 tests in `test_final_review_mutations.py`; the handling of exit codes is incomplete (F10) | partial |
+| AC12 | agent frontmatter; `test_review_agents.py::test_perspective_frontmatter`, `::test_incomplete_and_unchecked_in_every_agent` | ok |
+| AC13 | agents, `SKILL.md` step 4, `reviewer.md`, the ship gate; `::test_the_report_always_has_an_unchecked_line`, `::test_summary_repeats_unchecked`, `test_derive.py::test_an_unchecked_line_keeps_derive_and_check_green` | ok |
+| AC14 | `SKILL.md` step 2; `::test_without_agent_the_script_still_runs_last` | ok |
+| AC15 | `scaffold.sh`, `criteria.md`, the fixture tests in `test_eval_cases.py`; `plugin/evals/last-run.json` has both cases `pass` | ok |
+| AC16 | README, CHANGELOG 0.11.0, `plugin.json`, the settings template and repository settings, DECISIONS, ROADMAP, BACKLOG; `test_release_0_11_0.py`, `tests/test_documents.py` | ok |
+| AC17 | manual check by the owner, not run yet | open |
+
+Findings:
+
+- **F1** `blocker` — plugin/bin/review_mutate.py:222-232 — Python writes `__pycache__/*.pyc` for the mutated source when a mutation keeps the file size (`>` → `<`, or the eval fixture's `return 0` → `return 1`) and the test run takes under one second. The restore writes the original bytes back with the same size and an mtime in the same second, so CPython keeps loading the mutated bytecode. Reproduced in a scratch repository: after the restore `git status` is clean, yet `python3 -m unittest` stays red. Later mutations in the same call, and the verify step of `apply`, then run against the mutated code — record `os.stat` before the write and restore the mtime with `os.utime(..., ns=...)` after the restore; set `PYTHONDONTWRITEBYTECODE=1` in the environment of the test run; add a test with a same-size mutation, followed by the fixture's suite running green.
+- **F2** `worth-fixing` — plugin/bin/review_mutate.py:197-204, 268-273 — resume matches results by `id` only, so an existing `--out` written for another list is trusted. This happened in this review: the implementer's dogfood `results.json` already held `M1` and `M2`, and the new list's `M1` and `M2` were silently reported with those old, unrelated results — store `file`, `old` and `new` (or a hash of them) with each result and treat a mismatch as a refusal (exit 2) or as pending; the skill tells the reviewer to start every review with a new `--out`.
+- **F3** `worth-fixing` — plugin/bin/review_mutate.py:81-82, 113-136 — a `file` that names a directory (`"src"`, `"."`, `""`) or a glob (`"src/*.py"`) passes `git ls-files --error-unmatch` as a pathspec. `read_bytes()` then raises, the call ends in a traceback with exit 1, and the remaining mutations do not run. A glob or `:(magic)` entry in `tests` also passes as tracked — run git with `--literal-pathspecs`, require `target.is_file()`, record an `OSError` on read as `NOT_APPLIED`, and test each case.
+- **F4** `worth-fixing` — plugin/bin/review_mutate.py:291-365 — the call ends in a traceback with exit 1, a code that neither the README nor the skill documents, for any of these inputs: a `testCommand` naming a missing program (`FileNotFoundError` from `Popen`); a `testCommand` with an unclosed quote or only whitespace; a malformed workflow configuration (`ConfigError`); an `--out` whose directory does not exist; an `old` or `new` holding a lone surrogate — check each before any change and refuse with exit 2 naming the key or file (`shlex.split`, a non-empty argv, `shutil.which`, `ConfigError`, `out.parent.is_dir()`, text that encodes to UTF-8); record an `OSError` from `Popen` as `ERROR`.
+- **F5** `worth-fixing` — plugin/bin/review_mutate.py:154-187 — `stop_group` sends `SIGKILL` only when the group leader outlives 5 s, then calls `communicate()` without a timeout. A child that ignores `SIGTERM` and holds the pipe therefore hangs the call (reproduced). A test command that exits 1 but leaves a background child holding stdout is recorded `ERROR` "timed out" after the full `RUN_SECONDS`, not `RED` — always send `killpg(SIGKILL)` to the group after the grace period, give the second `communicate` a timeout, and kill the group after a normal exit too.
+- **F6** `worth-fixing` — plugin/tests/test_review_mutate.py:73 — the fixture's `gitHooksDir` is the default `scripts/git-hooks`, so a script that ignores the configured value survives (mutation M5 `GREEN`) — use a non-default `gitHooksDir` with a file nested one level deeper.
+- **F7** `worth-fixing` — plugin/tests/test_review_mutate.py:207 — the "not tracked" check refuses `tests=["-k"]` before the option check runs, so the option rule is unprotected (M6 `GREEN`) — commit a tracked file named `-x.py` in the fixture and assert the "looks like an option" detail.
+- **F8** `worth-fixing` — plugin/tests/test_review_mutate.py:372 — the call-budget test uses 200 s steps, which reach `HARD_SECONDS` first, so the AC7 rule "no run starts after 8 minutes" is never exercised on its own (M10 `GREEN`) — add a case with 250 s steps (500 s elapsed) that asserts the third mutation is `NOT_REACHED` "call budget spent".
+- **F9** `worth-fixing` — plugin/tests/test_review_mutate.py:162 — the exit-3 test has a single mutation and does not read the out file. Neither the remaining mutations being recorded `NOT_REACHED` "stopped after exit 3" nor the "could not be restored" exit-3 path is tested — add a second mutation and assert both results; monkeypatch a failing restore.
+- **F10** `worth-fixing` — plugin/skills/final-review/SKILL.md:120-131 — the skill treats exit 2 only as "a dirty tree", but the script also exits 2 for a malformed list, a duplicate id, an `--out` inside the repository, more than 40 entries and an unreadable results file. The skill also says nothing about exit 128+n or the `NOT_REACHED` entries left by an interruption or by exit 3. A reviewer following it would list fixable calls as "dirty tree" and leave unrun mutations out of `Unchecked:` — write "exit 2: read the message and fix the list or `--out` once; a dirty tree goes under `Unchecked:`", and send every `NOT_REACHED` left at the end under `Unchecked:`.
+- **F11** `nit` — plugin/bin/review_mutate.py:331-337, 364 — a signal that arrives while no test is running is only queued, and the queue is checked at the next iteration. After the last mutation the call therefore exits 0 with "done" instead of 128+n, and a signal between the write and the arming waits for the whole run to finish — arm before the write and check `Signals.pending` after the loop.
+- **F12** `nit` — plugin/tests/test_review_mutate.py:132-133, 142-269, 184, 437 — the tests assert the status or exit code but not the refusal reason; `"0" in detail` is a weak check; nothing pins that `redExitCodes` replaces the default (M14 `GREEN`); nothing shows that exactly 40 entries are accepted — assert the reason fragments, add `[2]` → code 1 is `ERROR`, and add a 40-entry case.
+- **F13** `nit` — plugin/skills/final-review/SKILL.md:74-76 — the skill passes any `models.final-review` value other than `inherit` to `Agent`, while `ship/SKILL.md:97-101` passes only `sonnet`, `opus`, `haiku` or `fable`. Run on its own, the rule also moves the perspectives off the session model that the reviewer itself runs on — use ship's list of aliases and apply the rule only when the reviewer runs as the `ship` stage agent.
+- **F14** `nit` — plugin/agents/review-tests.md:41 — "`file::name` selectors" is pytest syntax in a plugin that must stay project-agnostic; a unittest or jest consumer gets an `ERROR` for every such entry — write "test files, or selectors in the syntax `review.testCommand` accepts".
+- **F15** `nit` — plugin/skills/final-review/SKILL.md:73 — "They carry no file-writing tool, so no perspective can change the tree" overstates the guarantee, because the perspectives keep `Bash` — write "no Write or Edit tool, and their prompt forbids changing a file; the script's clean-tree check catches one that did".
+
+Mutation results (15 proposed by the tests perspective; M1 and M2 were re-run with a fresh
+`--out` because of F2):
+
+M1 — `RED` · M2 — `RED` · M3 — `RED` · M4 — `RED` · M5 — `GREEN` (F6) · M6 — `GREEN` (F7) ·
+M7 — `RED` · M8 — `RED` · M9 — `RED` · M10 — `GREEN` (F8) · M11 — `RED` · M12 — `RED` ·
+M13 — `RED` · M14 — `GREEN` (F12) · M15 — `RED`. The detail of every `RED` is a failed
+assertion; none is an import, collection or syntax error.
+
+Rejected:
+
+- That an invalid `models.final-review` value such as `gpt` reaches `Agent`: `workflow_config.py` limits the value to `MODEL_VALUES`. The remaining mismatch with ship is F13.
+- That the Definition of Done ticks "check.sh fully green" while `validate --strict` is red: the red comes from the `bin/` warning that `main` already has, it is recorded in the end-to-end results, and no change in this branch causes it.
+- That `plugin/evals/last-run.json` holds a two-case receipt: that is correct for step 10. Running the full suite before the 0.11.0 tag is the owner's release step, and `pre-push` enforces it.
+
+Left out: 10 nit findings
+
+Unchecked: AC17 (manual, owner) | the live eval was not re-run (the committed receipt was relied on) | the quality perspective ran as a general-purpose agent and did its own review instead of using the `/code-review` skill | the `.claude/` and `gitHooksDir` refusals on a case-insensitive filesystem
