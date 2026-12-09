@@ -229,7 +229,7 @@ in `tmp_path` as in `test_close.py`; the per-release changelog test of
       problem; `defaults()` assertion in `test_defaults_cover_every_documented_key` extended.
       Automatic verification: `uv run pytest -q plugin/tests/test_workflow_config.py plugin/tests/test_readme.py` `iterations: 0`
 
-- [ ] 2. `review_mutate.py` — refusals, path rules, apply, run, classify, restore —
+- [x] 2. `review_mutate.py` — refusals, path rules, apply, run, classify, restore —
       files: `plugin/bin/review_mutate.py` (new, `chmod +x`),
       `plugin/tests/test_review_mutate.py` (new). A fixture builds a git repository in
       `tmp_path` with `.claude/workflow.json` (`review.testCommand` pointing at a small
@@ -251,7 +251,7 @@ in `tmp_path` as in `test_close.py`; the per-release changelog test of
       naming `ImportError`. Proving tests first: the test file is written and run red (the
       script does not exist yet) before `review_mutate.py` is written.
       Automatic verification: `uv run pytest -q plugin/tests/test_review_mutate.py` and
-      `uv run ruff check plugin/bin/review_mutate.py plugin/tests/test_review_mutate.py`
+      `uv run ruff check plugin/bin/review_mutate.py plugin/tests/test_review_mutate.py` `iterations: 1`
 
 - [ ] 3. `review_mutate.py` — signals, budget, resume — files: `plugin/bin/review_mutate.py`,
       `plugin/tests/test_review_mutate.py`. Signal test, parametrized over SIGTERM, SIGHUP,
