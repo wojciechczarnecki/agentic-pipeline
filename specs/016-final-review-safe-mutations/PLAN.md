@@ -667,3 +667,7 @@ Fixed:
 - F10 → `SKILL.md` step 3: exit 2 means reading the message (dirty tree or unusable command → `Unchecked:`, a fixable list or `--out` → fixed once), exit 128+n resumes with the same `--out`, every `NOT_REACHED` left at the end goes under `Unchecked:`; `test_every_refusal_and_interruption_is_handled`. README and CHANGELOG 0.11.0 describe the new refusals and the bytecode handling.
 
 Verification: `bash scripts/check.sh` — ALL GREEN (2737 passed).
+
+CI on PR #45 (owner decision of 2026-12-14): `Security / python-audit` was red over
+CVE-2026-114134 in `black==26.5.1`, which predates this spec. `origin/main` (PR #44,
+`black==26.10.1`) was merged into the branch; `bash scripts/check.sh` — ALL GREEN (2737 passed).
