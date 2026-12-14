@@ -12,6 +12,33 @@ command -v socat >/dev/null && command -v bwrap >/dev/null || {
   exit 1
 }
 
+# The CLI builds each case's workspace under $TMPDIR and denies the sandbox every write to
+# /tmp, /var/tmp and /dev/shm; the deny wins over the workspace's own allow, so under /tmp
+# the shell of every case finds its working tree read-only (measured on CLI 2.1.346,
+# docs/DECISIONS.md, 2026-12-14). A TMPDIR outside them is kept as it is.
+case "${TMPDIR:-/tmp}" in
+  /tmp | /tmp/* | /var/tmp | /var/tmp/* | /dev/shm | /dev/shm/*)
+    TMPDIR="${XDG_CACHE_HOME:-$HOME/.cache}/pipeline-eval"
+    export TMPDIR
+    mkdir -p "$TMPDIR"
+    ;;
+esac
+
+# The sandbox nests a user namespace inside bubblewrap's. Where the host refuses that (on
+# Ubuntu, the AppArmor profile bwrap-userns-restrict), the shell of every case dies with
+# `apply-seccomp: write /proc/self/setgroups`, and the paid runs grade an agent without a
+# shell. This probe costs nothing and runs the same step.
+bwrap --ro-bind / / --dev /dev --proc /proc --unshare-user -- \
+  sh -c 'unshare --user sh -c "echo deny > /proc/self/setgroups"' >/dev/null 2>&1 || {
+  echo "eval.sh: the sandbox cannot nest a user namespace on this host, so every case" >&2
+  echo "eval.sh: would run without a shell. On Ubuntu, lift the AppArmor restriction for" >&2
+  echo "eval.sh: the run, from a plain terminal (not a snap one), and restore it after:" >&2
+  echo "eval.sh:   sudo apparmor_parser -R /etc/apparmor.d/bwrap-userns-restrict" >&2
+  echo "eval.sh:   sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0" >&2
+  echo "eval.sh: restore with apparmor_parser -r <same file> and the sysctl back to 1." >&2
+  exit 1
+}
+
 receipt="plugin/evals/last-run.json"
 
 # The receipt ships inside the release it certifies, so it cannot name its own commit —

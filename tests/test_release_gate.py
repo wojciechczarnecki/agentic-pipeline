@@ -11,6 +11,7 @@ import json
 import os
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 import pytest
@@ -436,6 +437,7 @@ STUB_CLAUDE = """#!/usr/bin/env bash
 # --json points, keeping only the case --case names when one is given. A case named in
 # STUB_SKIP (space-separated) leaves no result file, as a call the CLI aborted.
 echo "$*" >> "$STUB_LOG"
+echo "$TMPDIR" > "$STUB_LOG.tmpdir"
 args=("$@")
 out=""
 only=""
@@ -475,7 +477,12 @@ def git(repo: Path, *args: str, env: dict | None = None) -> str:
     ).stdout.strip()
 
 
-def eval_repo(tmp_path, cases: dict[str, int] | None = None, result: dict | None = None):
+def eval_repo(
+    tmp_path,
+    cases: dict[str, int] | None = None,
+    result: dict | None = None,
+    bwrap: str = "#!/bin/sh\n",
+):
     """A copy of the repository layout with stubs for `claude`, `socat` and `bwrap`, and one
     commit. `cases` is {case name: runs asked}; returns (repo, env). The stub logs every
     call to tmp_path/claude.log."""
@@ -495,7 +502,7 @@ def eval_repo(tmp_path, cases: dict[str, int] | None = None, result: dict | None
 
     stubs = tmp_path / "bin"
     stubs.mkdir()
-    for name, body in [("claude", STUB_CLAUDE), ("socat", "#!/bin/sh\n"), ("bwrap", "#!/bin/sh\n")]:
+    for name, body in [("claude", STUB_CLAUDE), ("socat", "#!/bin/sh\n"), ("bwrap", bwrap)]:
         (stubs / name).write_text(body)
         (stubs / name).chmod(0o755)
     result_file = tmp_path / "result.json"
@@ -506,6 +513,8 @@ def eval_repo(tmp_path, cases: dict[str, int] | None = None, result: dict | None
         PATH=f"{stubs}{os.pathsep}{os.environ['PATH']}",
         STUB_RESULT=str(result_file),
         STUB_LOG=str(tmp_path / "claude.log"),
+        XDG_CACHE_HOME=str(tmp_path / "cache"),
+        TMPDIR="/tmp",
     )
     return repo, env
 
@@ -544,6 +553,41 @@ def test_eval_sh_refuses_untracked_files_under_plugin(tmp_path):
     assert run.returncode == 1
     assert "uncommitted or untracked" in run.stderr
     assert claude_calls(tmp_path) == []
+
+
+# The CLI denies the sandbox writes to /tmp, which wins over the workspace it builds under
+# $TMPDIR: the run has to start with a TMPDIR outside it.
+@pytest.mark.parametrize("tmpdir", ["/tmp", "/tmp/claude-1000", "/var/tmp", "/dev/shm"])
+def test_eval_sh_moves_a_tmpdir_under_a_denied_root(tmp_path, tmpdir):
+    repo, env = eval_repo(tmp_path)
+    run = run_eval(repo, env | {"TMPDIR": tmpdir})
+    assert run.returncode == 0, run.stderr
+    seen = (tmp_path / "claude.log.tmpdir").read_text().strip()
+    assert seen == str(tmp_path / "cache" / "pipeline-eval")
+    assert Path(seen).is_dir()
+
+
+# pytest's tmp_path lives under /tmp itself, so the kept TMPDIR is made inside the checkout.
+def test_eval_sh_keeps_a_tmpdir_outside_the_denied_roots(tmp_path):
+    if ROOT.as_posix().startswith(("/tmp/", "/var/tmp/", "/dev/shm/")):
+        pytest.skip("the checkout itself is under a denied root")
+    repo, env = eval_repo(tmp_path)
+    with tempfile.TemporaryDirectory(dir=ROOT, prefix=".eval-tmpdir-") as own:
+        run = run_eval(repo, env | {"TMPDIR": own})
+        assert run.returncode == 0, run.stderr
+        assert (tmp_path / "claude.log.tmpdir").read_text().strip() == own
+
+
+# A host that refuses a nested user namespace leaves every case without a shell; the free
+# probe stops the run before the first paid call and says how to lift the restriction.
+def test_eval_sh_stops_when_the_sandbox_cannot_nest(tmp_path):
+    repo, env = eval_repo(tmp_path, bwrap="#!/bin/sh\nexit 1\n")
+    run = run_eval(repo, env)
+    assert run.returncode == 1
+    assert "cannot nest a user namespace" in run.stderr
+    assert "apparmor_parser -R" in run.stderr
+    assert claude_calls(tmp_path) == []
+    assert not (repo / "plugin" / "evals" / "last-run.json").exists()
 
 
 def verdict_run(verdict: str) -> dict:
