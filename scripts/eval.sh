@@ -24,15 +24,26 @@ case "${TMPDIR:-/tmp}" in
     ;;
 esac
 
-# The sandbox nests a user namespace inside bubblewrap's. Where the host refuses that (on
-# Ubuntu, the AppArmor profile bwrap-userns-restrict), the shell of every case dies with
+# The sandbox nests a user namespace inside bubblewrap's. Ubuntu's AppArmor refuses that
+# while the profile `bwrap` (/etc/apparmor.d/bwrap-userns-restrict) is loaded or
+# kernel.apparmor_restrict_unprivileged_userns is 1: the shell of every case then dies with
 # `apply-seccomp: write /proc/self/setgroups`, and the paid runs grade an agent without a
-# shell. This probe costs nothing and runs the same step.
-bwrap --ro-bind / / --dev /dev --proc /proc --unshare-user -- \
-  sh -c 'unshare --user sh -c "echo deny > /proc/self/setgroups"' >/dev/null 2>&1 || {
-  echo "eval.sh: the sandbox cannot nest a user namespace on this host, so every case" >&2
-  echo "eval.sh: would run without a shell. On Ubuntu, lift the AppArmor restriction for" >&2
-  echo "eval.sh: the run, from a plain terminal (not a snap one), and restore it after:" >&2
+# shell. Both are world-readable, so the check costs nothing; a trial nesting in bubblewrap
+# is refused even on a host where the eval runs, so it cannot stand in for this. The two
+# paths are variables only so the tests can point them at fixtures.
+userns_sysctl="${EVAL_USERNS_SYSCTL:-/proc/sys/kernel/apparmor_restrict_unprivileged_userns}"
+apparmor_profiles="${EVAL_APPARMOR_PROFILES:-/sys/kernel/security/apparmor/policy/profiles}"
+restrictions=()
+if [[ "$(cat "$userns_sysctl" 2>/dev/null)" == 1 ]]; then
+  restrictions+=("kernel.apparmor_restrict_unprivileged_userns is 1")
+fi
+if cat "$apparmor_profiles"/*/name 2>/dev/null | grep -qx bwrap; then
+  restrictions+=("the AppArmor profile bwrap (bwrap-userns-restrict) is loaded")
+fi
+(( ${#restrictions[@]} == 0 )) || {
+  printf 'eval.sh: %s\n' "${restrictions[@]}" >&2
+  echo "eval.sh: so the sandbox cannot nest a user namespace and every case would run" >&2
+  echo "eval.sh: without a shell. Lift the restriction for the run and restore it after:" >&2
   echo "eval.sh:   sudo apparmor_parser -R /etc/apparmor.d/bwrap-userns-restrict" >&2
   echo "eval.sh:   sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0" >&2
   echo "eval.sh: restore with apparmor_parser -r <same file> and the sysctl back to 1." >&2

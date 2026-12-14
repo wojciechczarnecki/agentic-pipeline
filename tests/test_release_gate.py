@@ -477,12 +477,7 @@ def git(repo: Path, *args: str, env: dict | None = None) -> str:
     ).stdout.strip()
 
 
-def eval_repo(
-    tmp_path,
-    cases: dict[str, int] | None = None,
-    result: dict | None = None,
-    bwrap: str = "#!/bin/sh\n",
-):
+def eval_repo(tmp_path, cases: dict[str, int] | None = None, result: dict | None = None):
     """A copy of the repository layout with stubs for `claude`, `socat` and `bwrap`, and one
     commit. `cases` is {case name: runs asked}; returns (repo, env). The stub logs every
     call to tmp_path/claude.log."""
@@ -502,7 +497,7 @@ def eval_repo(
 
     stubs = tmp_path / "bin"
     stubs.mkdir()
-    for name, body in [("claude", STUB_CLAUDE), ("socat", "#!/bin/sh\n"), ("bwrap", bwrap)]:
+    for name, body in [("claude", STUB_CLAUDE), ("socat", "#!/bin/sh\n"), ("bwrap", "#!/bin/sh\n")]:
         (stubs / name).write_text(body)
         (stubs / name).chmod(0o755)
     result_file = tmp_path / "result.json"
@@ -515,8 +510,22 @@ def eval_repo(
         STUB_LOG=str(tmp_path / "claude.log"),
         XDG_CACHE_HOME=str(tmp_path / "cache"),
         TMPDIR="/tmp",
+        EVAL_USERNS_SYSCTL=str(apparmor_host(tmp_path, sysctl="0")),
+        EVAL_APPARMOR_PROFILES=str(tmp_path / "apparmor" / "profiles"),
     )
     return repo, env
+
+
+def apparmor_host(tmp_path, sysctl: str, profiles: tuple[str, ...] = ("unprivileged_userns",)):
+    """An AppArmor state as eval.sh reads it: the sysctl file and one directory per loaded
+    profile holding its name; returns the sysctl path."""
+    root = tmp_path / "apparmor"
+    (root / "profiles").mkdir(parents=True, exist_ok=True)
+    for index, name in enumerate(profiles):
+        (root / "profiles" / f"{name}.{index}").mkdir(exist_ok=True)
+        (root / "profiles" / f"{name}.{index}" / "name").write_text(name + "\n")
+    (root / "sysctl").write_text(sysctl + "\n")
+    return root / "sysctl"
 
 
 def run_eval(repo, env, *args: str) -> subprocess.CompletedProcess:
@@ -579,15 +588,39 @@ def test_eval_sh_keeps_a_tmpdir_outside_the_denied_roots(tmp_path):
 
 
 # A host that refuses a nested user namespace leaves every case without a shell; the free
-# probe stops the run before the first paid call and says how to lift the restriction.
-def test_eval_sh_stops_when_the_sandbox_cannot_nest(tmp_path):
-    repo, env = eval_repo(tmp_path, bwrap="#!/bin/sh\nexit 1\n")
+# check stops the run before the first paid call and says how to lift the restriction.
+@pytest.mark.parametrize(
+    ("sysctl", "profiles", "reason"),
+    [
+        ("1", ("unprivileged_userns",), "apparmor_restrict_unprivileged_userns is 1"),
+        ("0", ("bwrap", "unpriv_bwrap"), "profile bwrap"),
+    ],
+)
+def test_eval_sh_stops_while_apparmor_restricts_the_sandbox(tmp_path, sysctl, profiles, reason):
+    repo, env = eval_repo(tmp_path)
+    apparmor_host(tmp_path, sysctl, profiles)
     run = run_eval(repo, env)
     assert run.returncode == 1
-    assert "cannot nest a user namespace" in run.stderr
+    assert reason in run.stderr
     assert "apparmor_parser -R" in run.stderr
     assert claude_calls(tmp_path) == []
     assert not (repo / "plugin" / "evals" / "last-run.json").exists()
+
+
+# A host without AppArmor has neither file, and nothing to lift.
+def test_eval_sh_runs_on_a_host_without_apparmor(tmp_path):
+    repo, env = eval_repo(tmp_path)
+    missing = tmp_path / "no-apparmor"
+    run = run_eval(
+        repo,
+        env
+        | {
+            "EVAL_USERNS_SYSCTL": str(missing / "sysctl"),
+            "EVAL_APPARMOR_PROFILES": str(missing / "profiles"),
+        },
+    )
+    assert run.returncode == 0, run.stderr
+    assert len(claude_calls(tmp_path)) == 1
 
 
 def verdict_run(verdict: str) -> dict:
