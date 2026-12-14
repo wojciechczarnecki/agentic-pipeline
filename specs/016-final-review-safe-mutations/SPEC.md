@@ -1,11 +1,12 @@
 ---
-status: implemented
+status: done
 stage_history:
   - "spec-draft — 2026-12-09"
   - "spec-ready — 2026-12-09"
   - "plan-draft — 2026-12-09"
   - "plan-approved — 2026-12-09"
   - "implemented — 2026-12-09"
+  - "done — 2026-12-14"
 metrics:
   started_at: 2026-12-09T14:59
   plan_steps: 10
@@ -24,6 +25,11 @@ metrics:
   final_review_nits: 5
   findings_accepted: 10
   findings_rejected: 5
+  cost_plan_cents: 215
+  cost_plan_review_cents: 165
+  cost_implement_cents: 394
+  cost_final_review_cents: 779
+  finished_at: 2026-12-14T11:35
 ---
 
 # SPEC 016 — final-review-safe-mutations
