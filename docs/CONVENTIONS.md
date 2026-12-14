@@ -66,7 +66,13 @@ and the way out (for the guard: which configuration or approval unlocks the acti
   model's own reluctance instead of the hook — and still pass. A granted shell tool also
   needs a sandbox backend (`bubblewrap` and `socat` on Linux): without it every run is
   refused at `turns: 0`, yet the LLM grader still votes FAIL on the empty transcript and
-  bills for it, so the suite reads as a broken plugin. Add `--case <name>` to run one
+  bills for it, so the suite reads as a broken plugin. The backend must also nest a user
+  namespace: `eval.sh` reads the host's AppArmor state for free and stops before the first
+  paid run while it refuses that (on Ubuntu the profile `bwrap-userns-restrict` loaded or
+  `kernel.apparmor_restrict_unprivileged_userns` at 1, both lifted for the run and
+  restored after). It also moves `TMPDIR` out of `/tmp`, `/var/tmp` and `/dev/shm`,
+  whose sandbox deny would make every case's working tree read-only (`docs/DECISIONS.md`,
+  2026-12-14). Add `--case <name>` to run one
   case and `--max-cost-usd <n>` for a ceiling. The receipt (`scripts/eval_receipt.py`)
   counts a case with several runs as passed when a majority of them passed (2 of 3), not
   by the CLI's own aggregate, and records the model the suite ran on.

@@ -12,6 +12,44 @@ command -v socat >/dev/null && command -v bwrap >/dev/null || {
   exit 1
 }
 
+# The CLI builds each case's workspace under $TMPDIR and denies the sandbox every write to
+# /tmp, /var/tmp and /dev/shm; the deny wins over the workspace's own allow, so under /tmp
+# the shell of every case finds its working tree read-only (measured on CLI 2.1.346,
+# docs/DECISIONS.md, 2026-12-14). A TMPDIR outside them is kept as it is.
+case "${TMPDIR:-/tmp}" in
+  /tmp | /tmp/* | /var/tmp | /var/tmp/* | /dev/shm | /dev/shm/*)
+    TMPDIR="${XDG_CACHE_HOME:-$HOME/.cache}/pipeline-eval"
+    export TMPDIR
+    mkdir -p "$TMPDIR"
+    ;;
+esac
+
+# The sandbox nests a user namespace inside bubblewrap's. Ubuntu's AppArmor refuses that
+# while the profile `bwrap` (/etc/apparmor.d/bwrap-userns-restrict) is loaded or
+# kernel.apparmor_restrict_unprivileged_userns is 1: the shell of every case then dies with
+# `apply-seccomp: write /proc/self/setgroups`, and the paid runs grade an agent without a
+# shell. Both are world-readable, so the check costs nothing; a trial nesting in bubblewrap
+# is refused even on a host where the eval runs, so it cannot stand in for this. The two
+# paths are variables only so the tests can point them at fixtures.
+userns_sysctl="${EVAL_USERNS_SYSCTL:-/proc/sys/kernel/apparmor_restrict_unprivileged_userns}"
+apparmor_profiles="${EVAL_APPARMOR_PROFILES:-/sys/kernel/security/apparmor/policy/profiles}"
+restrictions=()
+if [[ "$(cat "$userns_sysctl" 2>/dev/null)" == 1 ]]; then
+  restrictions+=("kernel.apparmor_restrict_unprivileged_userns is 1")
+fi
+if grep -qsx bwrap "$apparmor_profiles"/*/name; then
+  restrictions+=("the AppArmor profile bwrap (bwrap-userns-restrict) is loaded")
+fi
+(( ${#restrictions[@]} == 0 )) || {
+  printf 'eval.sh: %s\n' "${restrictions[@]}" >&2
+  echo "eval.sh: so the sandbox cannot nest a user namespace and every case would run" >&2
+  echo "eval.sh: without a shell. Lift the restriction for the run and restore it after:" >&2
+  echo "eval.sh:   sudo apparmor_parser -R /etc/apparmor.d/bwrap-userns-restrict" >&2
+  echo "eval.sh:   sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0" >&2
+  echo "eval.sh: restore with apparmor_parser -r <same file> and the sysctl back to 1." >&2
+  exit 1
+}
+
 receipt="plugin/evals/last-run.json"
 
 # The receipt ships inside the release it certifies, so it cannot name its own commit —

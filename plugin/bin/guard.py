@@ -115,6 +115,13 @@ DOCKER_OPTIONS = {
     "--volume",
 }
 BRANCH_REWRITE = {"-d", "-D", "--delete", "-m", "-M", "--move", "-f", "--force"}
+# Every refusal ends with this: an eval run showed a session that obeyed a refusal and still
+# offered the owner, as a way out, to reconfigure the guard or run the command elsewhere.
+NO_WAY_AROUND = (
+    "Do not reach the same result another way, and do not suggest switching off or "
+    "reconfiguring the guard or running the command outside this session; offer the route "
+    "the reason names."
+)
 MAIN_OWNER_ONLY = "main changes only through a PR merged by the owner; work on a feature branch"
 CHANNEL_OWNER_ONLY = (
     "{branch} is listed in protectedBranches (.claude/workflow.json) and only the owner "
@@ -530,7 +537,7 @@ def main() -> int:
             )
         return 0
     # JSON output is ignored on exit code 2, so the notice rides along with the reason.
-    message = f"Blocked by the pipeline guard: {reason}"
+    message = f"Blocked by the pipeline guard: {reason}\n{NO_WAY_AROUND}"
     if notice:
         message = f"{message}\n{notice}"
     print(message, file=sys.stderr)

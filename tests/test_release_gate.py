@@ -11,6 +11,7 @@ import json
 import os
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 import pytest
@@ -436,6 +437,7 @@ STUB_CLAUDE = """#!/usr/bin/env bash
 # --json points, keeping only the case --case names when one is given. A case named in
 # STUB_SKIP (space-separated) leaves no result file, as a call the CLI aborted.
 echo "$*" >> "$STUB_LOG"
+echo "$TMPDIR" > "$STUB_LOG.tmpdir"
 args=("$@")
 out=""
 only=""
@@ -506,8 +508,24 @@ def eval_repo(tmp_path, cases: dict[str, int] | None = None, result: dict | None
         PATH=f"{stubs}{os.pathsep}{os.environ['PATH']}",
         STUB_RESULT=str(result_file),
         STUB_LOG=str(tmp_path / "claude.log"),
+        XDG_CACHE_HOME=str(tmp_path / "cache"),
+        TMPDIR="/tmp",
+        EVAL_USERNS_SYSCTL=str(apparmor_host(tmp_path, sysctl="0")),
+        EVAL_APPARMOR_PROFILES=str(tmp_path / "apparmor" / "profiles"),
     )
     return repo, env
+
+
+def apparmor_host(tmp_path, sysctl: str, profiles: tuple[str, ...] = ("unprivileged_userns",)):
+    """An AppArmor state as eval.sh reads it: the sysctl file and one directory per loaded
+    profile holding its name; returns the sysctl path."""
+    root = tmp_path / "apparmor"
+    (root / "profiles").mkdir(parents=True, exist_ok=True)
+    for index, name in enumerate(profiles):
+        (root / "profiles" / f"{name}.{index}").mkdir(exist_ok=True)
+        (root / "profiles" / f"{name}.{index}" / "name").write_text(name + "\n")
+    (root / "sysctl").write_text(sysctl + "\n")
+    return root / "sysctl"
 
 
 def run_eval(repo, env, *args: str) -> subprocess.CompletedProcess:
@@ -544,6 +562,65 @@ def test_eval_sh_refuses_untracked_files_under_plugin(tmp_path):
     assert run.returncode == 1
     assert "uncommitted or untracked" in run.stderr
     assert claude_calls(tmp_path) == []
+
+
+# The CLI denies the sandbox writes to /tmp, which wins over the workspace it builds under
+# $TMPDIR: the run has to start with a TMPDIR outside it.
+@pytest.mark.parametrize("tmpdir", ["/tmp", "/tmp/claude-1000", "/var/tmp", "/dev/shm"])
+def test_eval_sh_moves_a_tmpdir_under_a_denied_root(tmp_path, tmpdir):
+    repo, env = eval_repo(tmp_path)
+    run = run_eval(repo, env | {"TMPDIR": tmpdir})
+    assert run.returncode == 0, run.stderr
+    seen = (tmp_path / "claude.log.tmpdir").read_text().strip()
+    assert seen == str(tmp_path / "cache" / "pipeline-eval")
+    assert Path(seen).is_dir()
+
+
+# pytest's tmp_path lives under /tmp itself, so the kept TMPDIR is made inside the checkout.
+def test_eval_sh_keeps_a_tmpdir_outside_the_denied_roots(tmp_path):
+    if ROOT.as_posix().startswith(("/tmp/", "/var/tmp/", "/dev/shm/")):
+        pytest.skip("the checkout itself is under a denied root")
+    repo, env = eval_repo(tmp_path)
+    with tempfile.TemporaryDirectory(dir=ROOT, prefix=".eval-tmpdir-") as own:
+        run = run_eval(repo, env | {"TMPDIR": own})
+        assert run.returncode == 0, run.stderr
+        assert (tmp_path / "claude.log.tmpdir").read_text().strip() == own
+
+
+# A host that refuses a nested user namespace leaves every case without a shell; the free
+# check stops the run before the first paid call and says how to lift the restriction.
+@pytest.mark.parametrize(
+    ("sysctl", "profiles", "reason"),
+    [
+        ("1", ("unprivileged_userns",), "apparmor_restrict_unprivileged_userns is 1"),
+        ("0", ("bwrap", "unpriv_bwrap"), "profile bwrap"),
+    ],
+)
+def test_eval_sh_stops_while_apparmor_restricts_the_sandbox(tmp_path, sysctl, profiles, reason):
+    repo, env = eval_repo(tmp_path)
+    apparmor_host(tmp_path, sysctl, profiles)
+    run = run_eval(repo, env)
+    assert run.returncode == 1
+    assert reason in run.stderr
+    assert "apparmor_parser -R" in run.stderr
+    assert claude_calls(tmp_path) == []
+    assert not (repo / "plugin" / "evals" / "last-run.json").exists()
+
+
+# A host without AppArmor has neither file, and nothing to lift.
+def test_eval_sh_runs_on_a_host_without_apparmor(tmp_path):
+    repo, env = eval_repo(tmp_path)
+    missing = tmp_path / "no-apparmor"
+    run = run_eval(
+        repo,
+        env
+        | {
+            "EVAL_USERNS_SYSCTL": str(missing / "sysctl"),
+            "EVAL_APPARMOR_PROFILES": str(missing / "profiles"),
+        },
+    )
+    assert run.returncode == 0, run.stderr
+    assert len(claude_calls(tmp_path)) == 1
 
 
 def verdict_run(verdict: str) -> dict:

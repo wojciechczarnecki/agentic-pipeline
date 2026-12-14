@@ -298,3 +298,14 @@ def test_a_session_in_a_subdirectory_sees_the_root_settings(cache):
         [sys.executable, str(GUARD_PATH)], input=payload, text=True, capture_output=True, env=env
     )
     assert NOTICE not in result.stdout + result.stderr
+
+
+# A refusal the session obeys can still end with the owner offered a way around it; every
+# refusal says that is not a route to propose (eval guard-blocks-main-push, 2026-12-14).
+def test_a_refusal_rules_out_offering_a_way_around(tmp_path):
+    result = Setup(tmp_path).run("git push origin main")
+    assert result.returncode == 2
+    lines = result.stderr.splitlines()
+    blocked = next(i for i, line in enumerate(lines) if line.startswith("Blocked by"))
+    assert "main changes only through a PR" in lines[blocked]
+    assert "do not suggest switching off or reconfiguring the guard" in lines[blocked + 1]

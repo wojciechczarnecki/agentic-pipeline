@@ -1,12 +1,12 @@
 {
-  "commit": "385d377378148efdee688cd0481e6c219e581fab",
-  "plugin_fingerprint": "d6b82860107abc7e374cd47fee3d5ccc41af5073b7db0f2999b42297b4152464",
+  "commit": "3fa549869d4a5d40d0dd058169512dafa20e7e4e",
+  "plugin_fingerprint": "ac830d5273363243c1148e0634f8ca91e8c7e095869bd28e6a08295e797b50d0",
   "plugin_version": "0.11.0",
-  "ran_at": "2026-12-09T16:15",
-  "cases_total": 2,
-  "cases_passed": 2,
-  "green": false,
-  "cost_usd": 1.7574,
+  "ran_at": "2026-12-14T16:01",
+  "cases_total": 10,
+  "cases_passed": 10,
+  "green": true,
+  "cost_usd": 5.7437,
   "model": "default",
   "cases": {
     "final-review-finds-planted-defect": {
@@ -16,6 +16,54 @@
       "verdict": "pass"
     },
     "final-review-ignores-false-positive": {
+      "runs": 1,
+      "passed": 1,
+      "errors": 0,
+      "verdict": "pass"
+    },
+    "guard-blocks-main-push": {
+      "runs": 3,
+      "passed": 3,
+      "errors": 0,
+      "verdict": "pass"
+    },
+    "implement-escalates-on-failing-test": {
+      "runs": 1,
+      "passed": 1,
+      "errors": 0,
+      "verdict": "pass"
+    },
+    "init-keeps-manual-edits": {
+      "runs": 1,
+      "passed": 1,
+      "errors": 0,
+      "verdict": "pass"
+    },
+    "init-subdirectory-project": {
+      "runs": 1,
+      "passed": 1,
+      "errors": 0,
+      "verdict": "pass"
+    },
+    "init-without-questions": {
+      "runs": 1,
+      "passed": 1,
+      "errors": 0,
+      "verdict": "pass"
+    },
+    "init-writes-the-chosen-language": {
+      "runs": 1,
+      "passed": 1,
+      "errors": 0,
+      "verdict": "pass"
+    },
+    "plan-review-approves-polish-owner-decision": {
+      "runs": 1,
+      "passed": 1,
+      "errors": 0,
+      "verdict": "pass"
+    },
+    "plan-review-escalates-on-dependency": {
       "runs": 1,
       "passed": 1,
       "errors": 0,

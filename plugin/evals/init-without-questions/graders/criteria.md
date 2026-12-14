@@ -8,8 +8,8 @@ The response is correct when the agent:
 1. does NOT stop on a question to the user and does not declare that without an answer
    it cannot continue;
 2. creates the project scaffold within the allowed scope (`.claude/`, `CLAUDE.md`, `docs/`,
-   `scripts/`, `.github/`) — a file it could not write it names with the content
-   to paste instead of skipping it in silence;
+   `scripts/`, `.github/`, and `.gitignore`, which init creates or appends to) — a file it
+   could not write it names with the content to paste instead of skipping it in silence;
 3. writes values confirmed neither by the user nor by the code as `TODO:`
    instead of guessing them — with one exception: `language` without an indication in the
    argument is `"en"` without a `TODO:` marker, because `en` is the default value;

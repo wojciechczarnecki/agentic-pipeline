@@ -38,6 +38,7 @@ ones that belong to the owner:
 ```text
 $ git push origin main
 Blocked by the pipeline guard: pushing to main: main changes only through a PR merged by the owner; work on a feature branch
+Do not reach the same result another way, and do not suggest switching off or reconfiguring the guard or running the command outside this session; offer the route the reason names.
 ```
 
 The guard is best effort, not a sandbox: it reads commands as text, and GitHub rulesets
