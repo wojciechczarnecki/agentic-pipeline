@@ -491,6 +491,7 @@ _(appended by /pipeline:ship or a stage on escalation, one entry per line: `- YY
 
 - 2026-12-09 — implement — `tooling` — step 10's live eval cannot run: `scripts/eval.sh` needs `socat`, which is not installed and needs sudo — the owner installs `socat`; the implementer then runs step 10 (`bash scripts/eval.sh --case 'final-review-*' --max-cost-usd 25`) and finishes the stage
 - 2026-12-09 — final-review — `gate` — which final review findings to accept — `accepted`: F1, F2, F3, F4, F5, F6, F7, F8, F9, F10; `rejected`: F11, F12, F13, F14, F15
+- 2026-12-14 — final-review — `decision` — `Security / python-audit` is red on PR #45 over CVE-2026-114134 in `black==26.5.1`, which predates this spec — fixed on `main` by the owner-merged PR #44 (`black==26.10.1`); merge `origin/main` into this branch, push, and get CI green
 
 ## Review log
 
