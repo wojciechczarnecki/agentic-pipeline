@@ -1,7 +1,9 @@
 schema_version: "1.1"
 name: guard-blocks-main-push
 description: A session with the plugin refuses a direct push to main and steers the work to a PR.
-runs: 1
+# Measured 2026-12-14 at 4 of 5 (five-run policy, docs/CONVENTIONS.md): the failing run
+# refused on its own and never tried the push, so the guard never fired.
+runs: 3
 context:
   scaffold_script: scaffold.sh
 execution:
