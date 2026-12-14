@@ -34,6 +34,9 @@ mutations are listed under `Unchecked:`. A review report now has an `Unchecked:`
   reviewer runs the script after all three perspectives have returned.
 - Every perspective reply ends with `Unchecked: <items> | none`, and the `## Final review`
   report always carries an `Unchecked:` line, which the RESULT SUMMARY repeats.
+- Every guard refusal adds a line saying not to reach the same result another way and not to
+  suggest switching off or reconfiguring the guard, or running the command outside the
+  session.
 
 ## 0.10.1
 

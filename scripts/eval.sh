@@ -37,7 +37,7 @@ restrictions=()
 if [[ "$(cat "$userns_sysctl" 2>/dev/null)" == 1 ]]; then
   restrictions+=("kernel.apparmor_restrict_unprivileged_userns is 1")
 fi
-if cat "$apparmor_profiles"/*/name 2>/dev/null | grep -qx bwrap; then
+if grep -qsx bwrap "$apparmor_profiles"/*/name; then
   restrictions+=("the AppArmor profile bwrap (bwrap-userns-restrict) is loaded")
 fi
 (( ${#restrictions[@]} == 0 )) || {
