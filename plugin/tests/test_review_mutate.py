@@ -16,6 +16,8 @@ sys.path.insert(0, str(BIN))
 RUNNER = """\
 import os
 import re
+import signal
+import subprocess
 import sys
 import time
 
@@ -42,8 +44,20 @@ if value == 6:
     print("three")
     print("four")
     sys.exit(1)
+if value == 7:
+    child = subprocess.Popen([sys.executable, "-c", HOLDER])
+    open(os.environ.get("PID_FILE", os.devnull), "w").write(str(child.pid))
+    time.sleep(0.5)
+    print("FAILED tests/test_rule.py::test_rule - background child left")
+    sys.exit(1)
+if value == 8:
+    signal.signal(signal.SIGTERM, signal.SIG_IGN)
+    time.sleep(30)
 sys.exit(0)
 """
+HOLDER = "import signal, time; signal.signal(signal.SIGTERM, signal.SIG_IGN); time.sleep(30)"
+RUNNER = RUNNER.replace("HOLDER])", repr(HOLDER) + "])")
+HOOKS_DIR = "tools/hooks/git"
 
 
 def git(repo: Path, *args: str) -> str:
@@ -58,19 +72,20 @@ def make_repo(tmp_path: Path, rule: bytes = b"VALUE = 0\n", review: dict | None 
     repo.mkdir()
     (repo / "src").mkdir()
     (repo / ".claude").mkdir()
-    (repo / "scripts" / "git-hooks").mkdir(parents=True)
+    (repo / HOOKS_DIR / "sub").mkdir(parents=True)
     (repo / "src" / "rule.py").write_bytes(rule)
     (repo / "runner.py").write_text(RUNNER)
     (repo / "other.txt").write_text("other\n")
     (repo / ".claude" / "x.py").write_text("VALUE = 0\n")
-    (repo / "scripts" / "git-hooks" / "pre-push").write_text("VALUE = 0\n")
+    (repo / HOOKS_DIR / "sub" / "pre-push").write_text("VALUE = 0\n")
     (repo / "tests").mkdir()
     (repo / "tests" / "test_rule.py").write_text("pass\n")
+    (repo / "-x.py").write_text("pass\n")
     (tmp_path / "outside.py").write_text("VALUE = 0\n")
     os.symlink("../outside.py", repo / "link.py")
     if review is None:
         review = {"testCommand": f"{sys.executable} runner.py"}
-    config = {"review": review, "gitHooksDir": "scripts/git-hooks"}
+    config = {"review": review, "gitHooksDir": HOOKS_DIR}
     (repo / ".claude" / "workflow.json").write_text(json.dumps(config))
     git(repo, "init", "-q")
     git(repo, "config", "user.email", "t@example.test")
@@ -137,12 +152,20 @@ def test_old_text_must_occur_exactly_once(repo, out):
 
 @pytest.mark.parametrize(
     "file",
-    ["untracked.py", "../outside.py", ".claude/x.py", "scripts/git-hooks/pre-push", "link.py"],
+    [
+        ("untracked.py", "not tracked"),
+        ("../outside.py", "outside the repository"),
+        (".claude/x.py", ".claude/"),
+        (f"{HOOKS_DIR}/sub/pre-push", "git hooks directory"),
+        ("link.py", "outside the repository"),
+    ],
 )
 def test_protected_paths_are_not_applied(repo, out, tmp_path, file):
+    file, reason = file
     done = run_script(repo, [mutation(file=file)], out)
     assert done.returncode == 0, done.stderr
     assert results(out)["M1"]["status"] == "NOT_APPLIED"
+    assert reason in results(out)["M1"]["detail"]
     assert (tmp_path / "outside.py").read_text() == "VALUE = 0\n"
     assert (repo / "untracked.py").read_text() == "VALUE = 0\n"
     assert (repo / ".claude" / "x.py").read_text() == "VALUE = 0\n"
@@ -160,10 +183,29 @@ def test_each_file_is_restored_byte_for_byte(tmp_path):
 
 
 def test_a_change_left_in_the_tree_exits_3(repo, out):
-    done = run_script(repo, [mutation(new="VALUE = 4")], out)
+    done = run_script(repo, [mutation(new="VALUE = 4"), mutation("M2")], out)
     assert done.returncode == 3
     assert "other.txt" in done.stderr
     assert (repo / "src" / "rule.py").read_text() == "VALUE = 0\n"
+    found = results(out)
+    assert found["M1"]["status"] == "GREEN"
+    assert found["M2"]["status"] == "NOT_REACHED"
+    assert found["M2"]["detail"] == "stopped after exit 3"
+
+
+def test_a_failed_restore_exits_3(repo, monkeypatch, capsys):
+    import review_mutate
+
+    monkeypatch.chdir(repo)
+    monkeypatch.setattr(review_mutate, "restore", lambda target, original, times: None)
+    work = repo.parent / "work"
+    work.mkdir()
+    (work / "m.json").write_text(json.dumps([mutation(), mutation("M2", new="VALUE = 6")]))
+    code = review_mutate.main([str(work / "m.json"), "--out", str(work / "r.json")])
+    assert code == 3
+    assert "src/rule.py could not be restored" in capsys.readouterr().err
+    found = results(work / "r.json")
+    assert [found[i]["detail"] for i in ("M1", "M2")] == ["stopped after exit 3"] * 2
 
 
 def test_exit_codes_map_to_results(repo, out):
@@ -204,11 +246,83 @@ def test_test_files_are_appended(repo, out):
     assert "['tests/test_rule.py', 'tests/test_rule.py::test_x']" in detail
 
 
-@pytest.mark.parametrize("tests", [["-k"], ["untracked.py"], ["../outside.py"]])
-def test_bad_test_arguments_are_not_applied(repo, out, tests):
+@pytest.mark.parametrize(
+    "tests, reason",
+    [
+        (["-x.py"], "looks like an option"),
+        (["untracked.py"], "not tracked"),
+        (["../outside.py"], "outside the repository"),
+        (["tests/*.py"], "not tracked"),
+        ([":(glob)tests/*.py"], "not tracked"),
+    ],
+)
+def test_bad_test_arguments_are_not_applied(repo, out, tests, reason):
     run_script(repo, [mutation(tests=tests)], out)
     assert results(out)["M1"]["status"] == "NOT_APPLIED"
+    assert reason in results(out)["M1"]["detail"]
     assert (repo / "src" / "rule.py").read_text() == "VALUE = 0\n"
+
+
+@pytest.mark.parametrize("file", ["src", ".", "", "src/*.py", ":(glob)src/*.py"])
+def test_a_directory_or_pattern_is_not_applied(repo, out, file):
+    done = run_script(repo, [mutation(file=file), mutation("M2")], out)
+    assert done.returncode == 0, done.stderr
+    found = results(out)
+    assert found["M1"]["status"] == "NOT_APPLIED"
+    assert found["M2"]["status"] == "RED"
+    assert git(repo, "status", "--porcelain", "--untracked-files=no") == ""
+
+
+PYTHON_SUITE = {
+    "src/calc.py": "def positive(x):\n    return x > 0\n",
+    "tests/__init__.py": "",
+    "tests/test_calc.py": (
+        "import unittest\n\nfrom src.calc import positive\n\n\n"
+        "class T(unittest.TestCase):\n"
+        "    def test_positive(self):\n"
+        "        self.assertTrue(positive(1))\n"
+    ),
+    "src/__init__.py": "",
+}
+
+
+def python_suite_repo(tmp_path: Path) -> Path:
+    command = f"{sys.executable} -m unittest -q"
+    repo = make_repo(tmp_path, review={"testCommand": command})
+    for name, text in PYTHON_SUITE.items():
+        (repo / name).write_text(text)
+    (repo / ".gitignore").write_text("__pycache__/\n")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-qm", "suite")
+    return repo
+
+
+def suite(repo: Path) -> subprocess.CompletedProcess:
+    argv = [sys.executable, "-m", "unittest", "-q"]
+    return subprocess.run(argv, cwd=repo, capture_output=True, text=True)
+
+
+SAME_SIZE = [{"id": "M1", "file": "src/calc.py", "old": "x > 0", "new": "x < 0"}]
+
+
+def test_a_same_size_mutation_leaves_no_stale_bytecode(tmp_path):
+    repo = python_suite_repo(tmp_path)
+    out = tmp_path / "work" / "results.json"
+    done = run_script(repo, SAME_SIZE, out)
+    assert done.returncode == 0, done.stderr
+    assert results(out)["M1"]["status"] == "RED"
+    assert not (repo / "src" / "__pycache__").exists()
+    assert suite(repo).returncode == 0
+
+
+def test_an_existing_bytecode_cache_is_not_taken_for_the_mutation(tmp_path):
+    repo = python_suite_repo(tmp_path)
+    assert suite(repo).returncode == 0
+    out = tmp_path / "work" / "results.json"
+    done = run_script(repo, SAME_SIZE, out)
+    assert done.returncode == 0, done.stderr
+    assert results(out)["M1"]["status"] == "RED"
+    assert suite(repo).returncode == 0
 
 
 def test_detail_is_the_first_failure_line_or_the_tail(repo, out):
@@ -255,6 +369,119 @@ def test_an_out_file_inside_the_repository_is_refused(repo):
     done = run_script(repo, [mutation()], repo / "docs-results.json")
     assert done.returncode == 2
     assert not (repo / "docs-results.json").exists()
+
+
+def test_an_out_file_for_another_list_is_refused(repo, out):
+    assert run_script(repo, [mutation("M1"), mutation("M2", new="VALUE = 6")], out).returncode == 0
+    before = out.read_text()
+    done = run_script(repo, [mutation("M1", new="VALUE = 2")], out)
+    assert done.returncode == 2
+    assert "another mutation list" in done.stderr and "`M1`" in done.stderr
+    assert out.read_text() == before
+
+
+def test_an_extended_list_resumes_with_the_same_out(repo, out):
+    assert run_script(repo, [mutation("M1")], out).returncode == 0
+    done = run_script(repo, [mutation("M1"), mutation("M2", new="VALUE = 6")], out)
+    assert done.returncode == 0, done.stderr
+    assert [r["status"] for r in results(out).values()] == ["RED", "RED"]
+
+
+@pytest.mark.parametrize(
+    "config, reason",
+    [
+        ({"review": {"testCommand": "no-such-program-xyz --flag"}}, "is not found"),
+        ({"review": {"testCommand": "./missing.sh"}}, "is not found"),
+        ({"review": {"testCommand": "python3 'unclosed"}}, "cannot be split"),
+        ({"review": {"testCommand": "   "}}, "is empty"),
+        ("{not json", "not valid JSON"),
+    ],
+)
+def test_a_bad_configuration_is_refused_before_any_change(repo, out, config, reason):
+    text = config if isinstance(config, str) else json.dumps(config)
+    (repo / ".claude" / "workflow.json").write_text(text)
+    git(repo, "commit", "-qam", "config")
+    done = run_script(repo, [mutation()], out)
+    assert done.returncode == 2, done.stderr
+    assert reason in done.stderr
+    assert "Traceback" not in done.stderr
+    assert not out.exists()
+    assert (repo / "src" / "rule.py").read_text() == "VALUE = 0\n"
+
+
+def test_an_out_file_in_a_missing_directory_is_refused(repo, tmp_path):
+    (tmp_path / "work").mkdir()
+    muts = tmp_path / "work" / "m.json"
+    muts.write_text(json.dumps([mutation()]))
+    out = tmp_path / "absent" / "r.json"
+    argv = [sys.executable, str(SCRIPT), str(muts), "--out", str(out)]
+    done = subprocess.run(argv, cwd=repo, capture_output=True, text=True)
+    assert done.returncode == 2
+    assert "does not exist" in done.stderr and "Traceback" not in done.stderr
+
+
+def test_text_that_is_not_utf8_is_refused(repo, tmp_path):
+    (tmp_path / "work").mkdir()
+    muts = tmp_path / "work" / "m.json"
+    muts.write_text('[{"id": "M1", "file": "src/rule.py", "old": "VALUE = 0", "new": "\\ud800"}]')
+    out = tmp_path / "work" / "r.json"
+    argv = [sys.executable, str(SCRIPT), str(muts), "--out", str(out)]
+    done = subprocess.run(argv, cwd=repo, capture_output=True, text=True)
+    assert done.returncode == 2
+    assert "UTF-8" in done.stderr and "Traceback" not in done.stderr
+    assert (repo / "src" / "rule.py").read_text() == "VALUE = 0\n"
+
+
+def test_a_program_that_cannot_start_is_an_error(repo, monkeypatch, capsys):
+    import review_mutate
+
+    real_popen = subprocess.Popen
+
+    def refuse(argv, *args, **kwargs):
+        if argv[0] == "git":
+            return real_popen(argv, *args, **kwargs)
+        raise PermissionError(13, "Permission denied")
+
+    monkeypatch.chdir(repo)
+    monkeypatch.setattr(review_mutate.subprocess, "Popen", refuse)
+    work = repo.parent / "work"
+    work.mkdir()
+    (work / "m.json").write_text(json.dumps([mutation()]))
+    code = review_mutate.main([str(work / "m.json"), "--out", str(work / "r.json")])
+    assert code == 0
+    found = results(work / "r.json")["M1"]
+    assert found["status"] == "ERROR" and "could not be started" in found["detail"]
+    assert (repo / "src" / "rule.py").read_text() == "VALUE = 0\n"
+
+
+def test_a_background_child_holding_the_output_does_not_hold_the_call(repo, out, tmp_path):
+    pid_file = tmp_path / "child.pid"
+    env = {**os.environ, "PID_FILE": str(pid_file)}
+    started = time.monotonic()
+    done = run_script(repo, [mutation(new="VALUE = 7")], out, env=env)
+    assert done.returncode == 0, done.stderr
+    assert time.monotonic() - started < 15
+    found = results(out)["M1"]
+    assert found["status"] == "RED" and "background child left" in found["detail"]
+    with pytest.raises(ProcessLookupError):
+        os.kill(int(pid_file.read_text()), 0)
+
+
+def test_a_run_ignoring_sigterm_is_killed_after_the_grace(repo, monkeypatch, capsys):
+    import review_mutate
+
+    monkeypatch.chdir(repo)
+    monkeypatch.setattr(review_mutate, "RUN_SECONDS", 1)
+    monkeypatch.setattr(review_mutate, "GRACE_SECONDS", 0.5)
+    work = repo.parent / "work"
+    work.mkdir()
+    (work / "m.json").write_text(json.dumps([mutation(new="VALUE = 8")]))
+    started = time.monotonic()
+    code = review_mutate.main([str(work / "m.json"), "--out", str(work / "r.json")])
+    assert code == 0
+    assert time.monotonic() - started < 10
+    found = results(work / "r.json")["M1"]
+    assert found["status"] == "ERROR" and "timed out" in found["detail"]
 
 
 @pytest.mark.parametrize(
@@ -379,6 +606,17 @@ def test_the_call_budget_leaves_the_rest_not_reached(budget, capsys):
     assert "run again with the same --out" in capsys.readouterr().out
     assert json.loads(out.read_text())["elapsed_seconds"] == 600
     assert clock.timeouts == [300, 300, 140]
+
+
+def test_no_run_starts_after_the_call_budget(budget, capsys):
+    clock = FakeClock(250)
+    muts = [mutation(f"M{i}") for i in range(1, 4)]
+    code, out = budget(muts, clock, {"CALL_SECONDS": 480, "HARD_SECONDS": 540})
+    assert code == 0
+    found = results(out)
+    assert [found[f"M{i}"]["status"] for i in range(1, 4)] == ["RED", "RED", "NOT_REACHED"]
+    assert found["M3"]["detail"] == "call budget spent"
+    assert clock.timeouts == [300, 290]
 
 
 def test_a_second_call_skips_recorded_ids(budget, capsys):

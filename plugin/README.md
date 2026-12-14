@@ -214,14 +214,18 @@ returned, the reviewer runs `review_mutate.py <list> --out <results>` (by name t
 needs a clean tree; for each mutation it replaces `old` (which must occur exactly once in a
 tracked file that is not under `.claude/` or `gitHooksDir`) with `new`, runs
 `review.testCommand` with the mutation's test files appended, without a shell, and restores
-the file byte for byte, also on `SIGTERM`, `SIGHUP` and `SIGINT`. Each result has a status:
+the file byte for byte with its modification time, also on `SIGTERM`, `SIGHUP` and
+`SIGINT`. The test command runs with `PYTHONDONTWRITEBYTECODE=1` and the mutated file gets a
+modification time two seconds after the original's, so a bytecode cache never serves one for
+the other. Each result has a status:
 `GREEN` (exit 0 — the test does not protect its rule, a finding), `RED` (an exit code of
 `review.redExitCodes`, default `[1]` — the reviewer reads the `detail` first, because an
 import, collection, syntax or lint error is not a caught mutation), `ERROR` (any other code
 or a run over 300 s), `NOT_APPLIED` (a refused file or an `old` that is not unique) and
 `NOT_REACHED` (the budget ran out or the call was interrupted). Exit codes: 0 done, 2
-refused (dirty tree, bad input, `--out` inside the repository), 3 a tracked change left
-behind, 4 `review.testCommand` not set, 128+n interrupted by a signal. The budget is 8
+refused before any change (dirty tree, bad input, a `review.testCommand` that cannot run, an
+`--out` inside the repository, in a missing directory or holding another list's results), 3 a
+tracked change left behind, 4 `review.testCommand` not set, 128+n interrupted by a signal. The budget is 8
 minutes per call (under the 10-minute foreground Bash limit); a second call with the same
 `--out` skips the recorded ids, up to 30 minutes and 40 mutations in total. Without
 `review.testCommand` the mutations are listed under `Unchecked:`, never run by hand.

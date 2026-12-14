@@ -111,24 +111,30 @@ turn with the owner's question in between; in `/pipeline:ship` each mode is a se
    have returned and before you write anything. Put the first 40 entries of the tests
    perspective's list (the script refuses a longer one) into a JSON file outside the
    repository (the session scratchpad or `$TMPDIR`) and run
-   `review_mutate.py <list> --out <results>` as a foreground Bash call with the tool's
+   `review_mutate.py <list> --out <results>`, with a new `--out` path for every review (the
+   script refuses an `--out` holding another list's results), as a foreground Bash call with the tool's
    `timeout` at its maximum, 600000 ms: the default of 120000 ms would end every call after
    two minutes, long before the script's 8-minute budget. The script applies each mutation
    to the working tree, runs `review.testCommand` and restores the file. When it ends with
    `run again with the same --out`, call it again with the same `--out`. Exit 4 (no
    `review.testCommand`): every mutation goes under `Unchecked:`, with one sentence on
-   setting `review.testCommand` in `.claude/workflow.json`. Exit 2 (a dirty tree): the
-   mutations go under `Unchecked:` with that reason. Exit 3 (a tracked change left behind):
-   restore the named file with `git restore -- <file>` — the tree was clean at the start, so
-   `HEAD` is the original — and say so in the report. A call a permission rule refuses: the
+   setting `review.testCommand` in `.claude/workflow.json`. Exit 2 (refused before any
+   change): read the message. A dirty tree or a `review.testCommand` that cannot run sends
+   the mutations under `Unchecked:` with that reason; a malformed list, a duplicate id, more
+   than 40 entries or an unusable `--out` you fix once and call again. Exit 3 (a tracked
+   change left behind): restore the named file with `git restore -- <file>` — the tree was
+   clean at the start, so `HEAD` is the original — and say so in the report. Exit 128+n
+   (interrupted by a signal): the file was restored first; call again with the same `--out`.
+   A call a permission rule refuses: the
    mutations go under `Unchecked:`, naming the allow rule `Bash(review_mutate.py *)`.
    Judge the results. Read the `detail` of every `RED`: an import, collection, syntax or lint
    error is not a caught mutation and counts as an `ERROR`. Every `GREEN` is a finding,
    because the test does not protect its rule. An `ERROR` or `NOT_APPLIED` entry is
    corrected once (a new id appended to the list, the same `--out`) or listed under
    `Unchecked:`. The 40 counts every entry of the list, corrections included, so a
-   correction that would take the list past 40 goes under `Unchecked:`. A `NOT_REACHED`
-   entry after `total budget spent` goes under `Unchecked:` too. A perspective reply
+   correction that would take the list past 40 goes under `Unchecked:`. Every
+   `NOT_REACHED` entry left when you stop calling the script — after `total budget spent`,
+   exit 3 or an interruption — goes under `Unchecked:` too. A perspective reply
    without its `Unchecked:` line (cut off by the turn limit) counts as `INCOMPLETE`: its
    whole brief goes under `Unchecked:`.
    Then merge and verify. Merge duplicates. Check every finding yourself in the code —

@@ -647,3 +647,22 @@ Rejected:
 Left out: 10 nit findings
 
 Unchecked: AC17 (manual, owner) | the live eval was not re-run (the committed receipt was relied on) | the quality perspective ran as a general-purpose agent and did its own review instead of using the `/code-review` skill | the `.claude/` and `gitHooksDir` refusals on a case-insensitive filesystem
+
+### 2026-12-14 — final review (apply)
+
+Owner decision: F1–F10 accepted, F11–F15 rejected (`gate` entry of 2026-12-09).
+
+Fixed:
+
+- F1 → `review_mutate.py` gives the mutated file an mtime 2 s after the original's, restores the original bytes and mtime (`restore`), and runs the test command with `PYTHONDONTWRITEBYTECODE=1`; `test_a_same_size_mutation_leaves_no_stale_bytecode`, `test_an_existing_bytecode_cache_is_not_taken_for_the_mutation` (both red on the previous script).
+- F2 → each result carries a `fingerprint` of `file`, `old`, `new` and `tests`; an `--out` whose ids differ is refused with exit 2; the skill asks for a new `--out` per review; `test_an_out_file_for_another_list_is_refused`, `test_an_extended_list_resumes_with_the_same_out`.
+- F3 → git runs with `--literal-pathspecs`, a `file` must be a regular file, a read `OSError` is `NOT_APPLIED`; `test_a_directory_or_pattern_is_not_applied` (`src`, `.`, empty, globs), glob and `:(glob)` cases in `test_bad_test_arguments_are_not_applied`.
+- F4 → `test_command` refuses an unsplittable, empty or missing program with exit 2; a `ConfigError`, a missing `--out` directory and text that is not UTF-8 are refused with exit 2; an `OSError` from `Popen` is recorded `ERROR`; `test_a_bad_configuration_is_refused_before_any_change`, `test_an_out_file_in_a_missing_directory_is_refused`, `test_text_that_is_not_utf8_is_refused`, `test_a_program_that_cannot_start_is_an_error`.
+- F5 → output goes to a temporary file, not a pipe; the group always gets `SIGKILL` after the grace period (`GRACE_SECONDS`) and after a normal exit; `test_a_background_child_holding_the_output_does_not_hold_the_call`, `test_a_run_ignoring_sigterm_is_killed_after_the_grace`.
+- F6 → the fixture's `gitHooksDir` is `tools/hooks/git` with a file one level deeper.
+- F7 → the fixture tracks `-x.py`; the option case asserts "looks like an option"; every refusal case asserts its reason.
+- F8 → `test_no_run_starts_after_the_call_budget` (250 s steps, third mutation `NOT_REACHED` "call budget spent").
+- F9 → the exit-3 test has a second mutation recorded `NOT_REACHED` "stopped after exit 3"; `test_a_failed_restore_exits_3`, and the restore failure path now records the remaining mutations the same way.
+- F10 → `SKILL.md` step 3: exit 2 means reading the message (dirty tree or unusable command → `Unchecked:`, a fixable list or `--out` → fixed once), exit 128+n resumes with the same `--out`, every `NOT_REACHED` left at the end goes under `Unchecked:`; `test_every_refusal_and_interruption_is_handled`. README and CHANGELOG 0.11.0 describe the new refusals and the bytecode handling.
+
+Verification: `bash scripts/check.sh` — ALL GREEN (2737 passed).

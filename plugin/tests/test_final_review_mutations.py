@@ -55,6 +55,15 @@ def test_a_missing_test_command_goes_to_unchecked():
     assert "`Bash(review_mutate.py *)`" in step
 
 
+def test_every_refusal_and_interruption_is_handled():
+    step = report_step(3)
+    exit_2 = step.split("Exit 2", 1)[1].split("Exit 3", 1)[0]
+    assert "read the message" in exit_2 and "fix once" in exit_2
+    assert "Exit 128+n" in step
+    assert "exit 3 or an interruption" in step
+    assert "new `--out` path for every review" in step
+
+
 def test_the_script_call_uses_the_longest_bash_timeout():
     step = report_step(3)
     assert "foreground Bash call" in step and "`timeout`" in step and "600000 ms" in step

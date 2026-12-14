@@ -9,17 +9,22 @@
 # Budget: no run starts after CALL_SECONDS of one call, a call ends within HARD_SECONDS, and
 # the calls that share one --out file stop after TOTAL_SECONDS; what was not run is
 # NOT_REACHED, and a second call with the same --out runs only those ids.
+# Each result carries a fingerprint of its mutation, so an --out written for another list is
+# refused instead of being reported as this list's results.
 # Exit codes: 0 — the call finished; 2 — refused before any change; 3 — a tracked change was
 # left in the tree; 4 — `review.testCommand` is not set; 128+n — interrupted by signal n (the
 # file is restored first).
 import argparse
+import hashlib
 import json
 import os
 import re
 import shlex
+import shutil
 import signal
 import subprocess
 import sys
+import tempfile
 import time
 from pathlib import Path
 
@@ -31,7 +36,11 @@ CALL_SECONDS = 480
 RUN_SECONDS = 300
 HARD_SECONDS = 540
 TOTAL_SECONDS = 1800
+GRACE_SECONDS = 5
 MAX_MUTATIONS = 40
+# A mutated source gets an mtime this far from the original's, so a bytecode cache keyed on
+# the source's mtime and size (CPython's .pyc) never takes one for the other.
+MTIME_SHIFT_NS = 2_000_000_000
 FAILURE_START = re.compile(r"^(FAILED |ERROR |FAIL:|ERROR:|E {3}|Traceback)|\w(Error|Exception):")
 EXCEPTION_LINE = re.compile(r"\w+(Error|Exception):")
 
@@ -63,7 +72,8 @@ def now() -> float:
 
 
 def git(root: Path, *args: str) -> subprocess.CompletedProcess:
-    return subprocess.run(["git", "-C", str(root), *args], capture_output=True, text=True)
+    argv = ["git", "--literal-pathspecs", "-C", str(root), *args]
+    return subprocess.run(argv, capture_output=True, text=True)
 
 
 def repository_root() -> Path:
@@ -107,7 +117,17 @@ def load_mutations(path: str) -> list[dict]:
         tests = item.get("tests", [])
         if not isinstance(tests, list) or not all(isinstance(entry, str) for entry in tests):
             raise RefusedError(f"mutation `{ident}`: `tests` has to be a list of strings")
+        for text in (ident, item["file"], item["old"], item["new"], *tests):
+            try:
+                text.encode()
+            except UnicodeEncodeError:
+                raise RefusedError(f"mutation `{ident}`: the text is not valid UTF-8") from None
     return data
+
+
+def fingerprint(item: dict) -> str:
+    fields = [item["file"], item["old"], item["new"], item.get("tests", [])]
+    return hashlib.sha256(json.dumps(fields).encode()).hexdigest()[:16]
 
 
 def refusal(root: Path, item: dict, protected: Path | None) -> tuple[Path | None, str]:
@@ -116,13 +136,18 @@ def refusal(root: Path, item: dict, protected: Path | None) -> tuple[Path | None
         relative = target.relative_to(root)
     except ValueError:
         return None, "the file lies outside the repository"
+    if not target.is_file():
+        return None, "the path is not a file"
     if not is_tracked(root, relative.as_posix()):
         return None, "the file is not tracked by git"
     if relative.parts[:1] == (".claude",):
         return None, "files under .claude/ are never mutated"
     if protected is not None and (target == protected or protected in target.parents):
         return None, "files under the git hooks directory are never mutated"
-    count = target.read_bytes().count(item["old"].encode())
+    try:
+        count = target.read_bytes().count(item["old"].encode())
+    except OSError as exc:
+        return None, f"the file cannot be read ({exc.strerror})"
     if count != 1:
         return None, f"`old` occurs {count} times, not once"
     for entry in item.get("tests", []):
@@ -151,40 +176,51 @@ def summarise(output: str) -> str:
     return detail[:300]
 
 
+def kill_group(pgid: int, signum: int) -> None:
+    try:
+        os.killpg(pgid, signum)
+    except (ProcessLookupError, PermissionError):
+        pass
+
+
 def stop_group(proc: subprocess.Popen) -> None:
+    kill_group(proc.pid, signal.SIGTERM)
     try:
-        os.killpg(proc.pid, signal.SIGTERM)
-        proc.wait(timeout=5)
-    except ProcessLookupError:
-        return
+        proc.wait(timeout=GRACE_SECONDS)
     except subprocess.TimeoutExpired:
-        try:
-            os.killpg(proc.pid, signal.SIGKILL)
-        except ProcessLookupError:
-            pass
-        proc.wait()
+        pass
+    kill_group(proc.pid, signal.SIGKILL)
+    proc.wait()
 
 
+# The output goes to a file, not a pipe: a background child that keeps a pipe open would
+# hold the call until the run's timeout although the test command itself has exited.
 def run_tests(argv: list[str], cwd: Path, timeout: float) -> tuple[int | None, str]:
-    proc = subprocess.Popen(
-        argv,
-        cwd=cwd,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.STDOUT,
-        text=True,
-        errors="replace",
-        start_new_session=True,
-    )
-    try:
-        output, _ = proc.communicate(timeout=timeout)
-    except subprocess.TimeoutExpired:
-        stop_group(proc)
-        output, _ = proc.communicate()
-        return None, output
-    except BaseException:
-        stop_group(proc)
-        raise
-    return proc.returncode, output
+    environment = {**os.environ, "PYTHONDONTWRITEBYTECODE": "1"}
+    with tempfile.TemporaryFile() as sink:
+        proc = subprocess.Popen(
+            argv,
+            cwd=cwd,
+            stdout=sink,
+            stderr=subprocess.STDOUT,
+            env=environment,
+            start_new_session=True,
+        )
+        code: int | None
+        try:
+            code = proc.wait(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            code = None
+        except BaseException:
+            stop_group(proc)
+            raise
+        if code is None:
+            stop_group(proc)
+        else:
+            kill_group(proc.pid, signal.SIGKILL)
+        sink.seek(0)
+        output = sink.read().decode("utf-8", errors="replace")
+    return code, output
 
 
 def write_out(path: Path, records: dict[str, dict], elapsed: float) -> None:
@@ -194,19 +230,29 @@ def write_out(path: Path, records: dict[str, dict], elapsed: float) -> None:
     os.replace(temporary, path)
 
 
-def read_out(path: Path) -> tuple[dict[str, dict], float]:
+def read_out(path: Path, mutations: list[dict]) -> tuple[dict[str, dict], float]:
     if not path.exists():
         return {}, 0.0
     try:
         data = json.loads(path.read_text())
-        return {r["id"]: r for r in data["results"]}, float(data["elapsed_seconds"])
+        records = {r["id"]: r for r in data["results"]}
+        elapsed = float(data["elapsed_seconds"])
     except (OSError, ValueError, KeyError, TypeError):
         raise RefusedError(f"{path}: is not a results file of this script") from None
+    prints = {item["id"]: fingerprint(item) for item in mutations}
+    for ident, record in records.items():
+        if prints.get(ident) != record.get("fingerprint"):
+            raise RefusedError(
+                f"{path}: holds results of another mutation list (`{ident}` differs); "
+                "start the review with a new --out"
+            )
+    return records, elapsed
 
 
 def result_of(item: dict, status: str, detail: str, code: int | None, seconds: float) -> dict:
     return {
         "id": item["id"],
+        "fingerprint": fingerprint(item),
         "file": item["file"],
         "rule": item.get("rule", ""),
         "status": status,
@@ -216,21 +262,33 @@ def result_of(item: dict, status: str, detail: str, code: int | None, seconds: f
     }
 
 
+def restore(target: Path, original: bytes, times: os.stat_result) -> None:
+    target.write_bytes(original)
+    os.utime(target, ns=(times.st_atime_ns, times.st_mtime_ns))
+
+
 def mutate_one(
     root: Path, target: Path, item: dict, command: list[str], red: list[int], timeout: float
 ) -> dict:
     original = target.read_bytes()
+    times = target.stat()
     started = now()
+    failure = ""
     try:
         target.write_bytes(original.replace(item["old"].encode(), item["new"].encode()))
+        os.utime(target, ns=(times.st_atime_ns, times.st_mtime_ns + MTIME_SHIFT_NS))
         Signals.armed = True
         code, output = run_tests(command + item.get("tests", []), root, timeout)
+    except OSError as exc:
+        failure = f"the test command could not be started: {exc}"
     finally:
         Signals.armed = False
-        target.write_bytes(original)
+        restore(target, original, times)
         if target.read_bytes() != original:
             raise RefusedError(f"{item['file']} could not be restored")
     seconds = now() - started
+    if failure:
+        return result_of(item, "ERROR", failure, None, seconds)
     if code is None and timeout >= RUN_SECONDS:
         return result_of(item, "ERROR", f"timed out after {RUN_SECONDS} s", None, seconds)
     if code is None:
@@ -250,7 +308,27 @@ def parse(argv: list[str]) -> tuple[Path, list[dict], Path]:
     out = Path(args.out).resolve()
     if out == root or root in out.parents:
         raise RefusedError("--out has to lie outside the repository, or it would dirty the tree")
+    if not out.parent.is_dir():
+        raise RefusedError(f"--out: the directory {out.parent} does not exist")
     return root, mutations, out
+
+
+def test_command(root: Path, text: str) -> list[str]:
+    try:
+        argv = shlex.split(text)
+    except ValueError as exc:
+        raise RefusedError(f"`review.testCommand` cannot be split into arguments ({exc})") from None
+    if not argv:
+        raise RefusedError("`review.testCommand` is empty")
+    program = argv[0]
+    found = (
+        os.access(root / program, os.X_OK) and (root / program).is_file()
+        if "/" in program
+        else shutil.which(program) is not None
+    )
+    if not found:
+        raise RefusedError(f"`review.testCommand`: the program `{program}` is not found")
+    return argv
 
 
 def summary(records: dict[str, dict], total_elapsed: float) -> str:
@@ -273,6 +351,11 @@ def pending_ids(mutations: list[dict], records: dict[str, dict]) -> list[dict]:
     ]
 
 
+def stop_after_exit_3(mutations: list[dict], records: dict[str, dict]) -> None:
+    for rest in pending_ids(mutations, records):
+        records[rest["id"]] = result_of(rest, "NOT_REACHED", "stopped after exit 3", None, 0)
+
+
 def process(root, item, protected, command, red, records, previous, started) -> None:
     target, reason = refusal(root, item, protected)
     if target is None:
@@ -291,10 +374,10 @@ def process(root, item, protected, command, red, records, previous, started) -> 
 def main(argv: list[str]) -> int:
     try:
         root, mutations, out = parse(argv)
-    except RefusedError as exc:
+        config, problems = workflow_config.load_sections(root)
+    except (RefusedError, workflow_config.ConfigError) as exc:
         print(f"review_mutate: {exc}", file=sys.stderr)
         return 2
-    config, problems = workflow_config.load_sections(root)
     for problem in problems:
         print(f"review_mutate: workflow.json: {problem}", file=sys.stderr)
     command_text = config.get("review.testCommand")
@@ -313,11 +396,11 @@ def main(argv: list[str]) -> int:
         )
         return 2
     try:
-        records, previous = read_out(out)
+        command = test_command(root, command_text)
+        records, previous = read_out(out, mutations)
     except RefusedError as exc:
         print(f"review_mutate: {exc}", file=sys.stderr)
         return 2
-    command = shlex.split(command_text)
     red = config.get("review.redExitCodes", [1])
     hooks = config.get("gitHooksDir")
     protected = (root / hooks).resolve() if hooks else None
@@ -338,13 +421,11 @@ def main(argv: list[str]) -> int:
             left = dirty_paths(root)
             if left:
                 print("review_mutate: tracked changes left: " + ", ".join(left), file=sys.stderr)
-                for rest in pending_ids(mutations, records):
-                    records[rest["id"]] = result_of(
-                        rest, "NOT_REACHED", "stopped after exit 3", None, 0
-                    )
+                stop_after_exit_3(mutations, records)
                 write_out(out, records, previous + now() - started)
                 return 3
     except RefusedError as exc:
+        stop_after_exit_3(mutations, records)
         write_out(out, records, previous + now() - started)
         print(f"review_mutate: {exc}", file=sys.stderr)
         return 3

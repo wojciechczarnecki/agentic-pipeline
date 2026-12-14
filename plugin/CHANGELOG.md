@@ -16,8 +16,9 @@ mutations are listed under `Unchecked:`. A review report now has an `Unchecked:`
 ### Added
 
 - `review_mutate.py` in `bin/`: applies a list of mutations one at a time to a clean tree,
-  runs `review.testCommand`, restores each file byte for byte (also on `SIGTERM`, `SIGHUP`,
-  `SIGINT`) and records `GREEN`, `RED`, `ERROR`, `NOT_APPLIED` or `NOT_REACHED` with the
+  runs `review.testCommand`, restores each file byte for byte with its modification time
+  (also on `SIGTERM`, `SIGHUP`, `SIGINT`), keeps bytecode caches from serving the mutated
+  code, and records `GREEN`, `RED`, `ERROR`, `NOT_APPLIED` or `NOT_REACHED` with the
   failure line; refuses untracked files, files outside the repository and files under
   `.claude/` or `gitHooksDir`; 8 minutes per call, resumable with the same `--out`, 30
   minutes and 40 mutations in total.
