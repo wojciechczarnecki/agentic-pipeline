@@ -175,12 +175,14 @@ def final_review_step(mode: str, number: int) -> str:
     return collapse(f"\n{block}".split(f"\n{number}. ", 1)[1].split(f"\n{number + 1}. ", 1)[0])
 
 
-# AC3: the tests perspective still proves that tests test something by breaking the code.
-def test_final_review_tests_break_the_code():
+# SPEC 016 supersedes SPEC 014 AC3: the tests perspective proposes mutations and the reviewer
+# runs them with a script, instead of the perspective breaking the code by hand.
+def test_final_review_tests_propose_mutations():
     step = final_review_step("Report mode", 2)
     tests = step.split("**Tests:**", 1)[1].split("The finding format", 1)[0]
-    assert "Break the code" in tests
-    assert "see it fail" in tests and "restore" in tests
+    assert "mutation" in tests and "JSON list" in tests
+    assert "Break the code" not in tests
+    assert "review_mutate.py" in final_review_step("Report mode", 3)
 
 
 # AC27: without the Agent tool the perspectives are not independent, and the report says so.

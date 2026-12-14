@@ -349,3 +349,18 @@ def test_an_en_dash_entry_is_in_the_form(tmp_path):
     result = derive(spec)
     assert "escalations" not in result.stderr, result.stderr
     assert metrics_of(spec)["escalations"] == "5"
+
+
+# SPEC 016, AC13: the `Unchecked:` line and the mutation summary are not findings.
+def test_an_unchecked_line_keeps_derive_and_check_green(tmp_path):
+    spec = make_spec(tmp_path)
+    plan = (spec / "PLAN.md").read_text()
+    head, review = plan.split("## Final review", 1)
+    extra = "\nMutations: M1 — RED; M2 — GREEN\n\nUnchecked: none\n"
+    (spec / "PLAN.md").write_text(head + "## Final review" + review.rstrip("\n") + "\n" + extra)
+    result = derive(spec)
+    assert result.returncode == 0, result.stderr
+    metrics = metrics_of(spec)
+    for key in ("final_review_blockers", "final_review_worth_fixing", "final_review_nits"):
+        assert metrics[key] == str(EXPECTED[key]), key
+    assert check(spec).returncode == 0, check(spec).stderr

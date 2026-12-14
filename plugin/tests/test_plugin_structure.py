@@ -11,6 +11,8 @@ PLUGIN_ROOT_VARIABLE = "${CLAUDE_PLUGIN_ROOT}"
 EXPECTED_EVENTS = {"PreToolUse", "PostToolUse", "Notification"}
 EXPECTED_SKILLS = {"idea", "plan", "plan-review", "implement", "final-review", "ship", "init"}
 EXPECTED_AGENTS = {"planner", "plan-reviewer", "implementer", "reviewer"}
+# The final review's perspectives (SPEC 016): not stage agents, so no skill and no contract.
+PERSPECTIVE_AGENTS = {"review-compliance", "review-quality", "review-tests"}
 
 
 def frontmatter(path: Path) -> dict[str, str]:
@@ -34,17 +36,19 @@ def test_skills_and_agents_are_complete():
         assert fields.get("name") == name
         assert fields.get("description")
     agents = {path.stem for path in (PLUGIN / "agents").glob("*.md")}
-    assert agents == EXPECTED_AGENTS
+    assert agents == EXPECTED_AGENTS | PERSPECTIVE_AGENTS
     for name in agents:
         fields = frontmatter(PLUGIN / "agents" / f"{name}.md")
         assert fields.get("name") == name
         assert fields.get("description")
-        assert "skills" in fields
+        assert ("skills" in fields) == (name in EXPECTED_AGENTS)
         assert fields.get("model")
 
 
 def test_every_agent_points_at_an_existing_skill():
     for path in (PLUGIN / "agents").glob("*.md"):
+        if path.stem in PERSPECTIVE_AGENTS:
+            continue
         referenced = [
             line.strip().removeprefix("- ").strip()
             for line in path.read_text().splitlines()

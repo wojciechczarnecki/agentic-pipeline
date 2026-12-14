@@ -100,7 +100,8 @@ def test_the_adr_template_has_twins():
 def test_workflow_example_covers_every_key_and_validates(tmp_path):
     example = json.loads((TEMPLATES / "workflow.example.json").read_text())
     # `implement` is a retired key (0.9.0): the schema still accepts it, the example omits it.
-    assert set(example) == set(workflow_config.SCHEMA) - {"implement"}
+    # `review` is omitted until `/pipeline:init` writes it (docs/BACKLOG.md, SPEC 016).
+    assert set(example) == set(workflow_config.SCHEMA) - {"implement", "review"}
     (tmp_path / ".git").mkdir()
     (tmp_path / ".claude").mkdir()
     (tmp_path / ".claude" / "workflow.json").write_text(json.dumps(example))
@@ -261,6 +262,14 @@ def test_settings_template_allows_the_metrics_checker():
     assert "Bash(workflow_metrics.py *)" in allow, allow
     assert not any("CLAUDE_PLUGIN_ROOT" in rule for rule in allow), allow
     assert not any(rule.startswith("Bash(python3 *") for rule in allow), allow
+
+
+# SPEC 016, AC16: the final review runs `review_mutate.py` by name from a subagent that cannot
+# answer a prompt, so the rule is a prefix like the metrics checker's.
+def test_settings_template_allows_the_mutation_script():
+    allow = json.loads((TEMPLATES / "settings.json").read_text())["permissions"]["allow"]
+    assert "Bash(review_mutate.py *)" in allow, allow
+    assert not any("*review_mutate.py" in rule for rule in allow), allow
 
 
 # Stages read their templates and the section map from the plugin at run time (SPEC 007,
